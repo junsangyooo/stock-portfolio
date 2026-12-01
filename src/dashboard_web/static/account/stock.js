@@ -26,9 +26,9 @@
   stk.enc = sid => stk.split(sid).map(encodeURIComponent).join('/');
   stk.tz = region => (region === 'US' ? 'America/New_York' : 'Asia/Seoul');
   stk.ccyOf = (h, meta, sid) => (h && h.currency) || (meta && meta.currency) || (stk.split(sid)[0] === 'US' ? 'USD' : 'KRW');
-  // A daily bar is stamped at the session's local midnight (KR) or UTC
-  // midnight (US) — the same reading as core.js.
-  stk.barDate = (ts, region) => new Date((ts + (region === 'KR' ? 9 * 3600 : 0)) * 1000).toISOString().slice(0, 10);
+  // A daily bar is stamped at 00:00 UTC of its own date (market/bars.py), in
+  // both markets; an intraday bar's UTC date is its session's date as well.
+  stk.barDate = ts => new Date(ts * 1000).toISOString().slice(0, 10);
   // 받침 조사: '삼성전자를' · 'SK하이닉스를' · '준ISA로'
   function hasJong(word) {
     const ch = String(word || '').trim().slice(-1);
@@ -225,10 +225,10 @@
       bars.forEach((b, i) => { const hh = S.fmtTime(b.ts, stk.tz(o.region)).slice(0, 2); if (hh !== lastH && i > 0) xl.push([i, hh + ':00']); lastH = hh; });
     } else if (o.period === '5Y') {
       let lastY = null;
-      bars.forEach((b, i) => { const yy = stk.barDate(b.ts, o.region).slice(0, 4); if (yy !== lastY) { if (i > 0) xl.push([i, yy]); lastY = yy; } });
+      bars.forEach((b, i) => { const yy = stk.barDate(b.ts).slice(0, 4); if (yy !== lastY) { if (i > 0) xl.push([i, yy]); lastY = yy; } });
     } else {
       let lastM = null;
-      bars.forEach((b, i) => { const m = +stk.barDate(b.ts, o.region).slice(5, 7); if (m !== lastM) { if (i > 0 || n < 30) xl.push([i, m + '월']); lastM = m; } });
+      bars.forEach((b, i) => { const m = +stk.barDate(b.ts).slice(5, 7); if (m !== lastM) { if (i > 0 || n < 30) xl.push([i, m + '월']); lastM = m; } });
     }
     let lastX = -1e9;
     const gap = compact ? 34 : 44;
@@ -398,7 +398,7 @@
     }
     if (v.bars && v.bars.length && v.period === '3M') {
       const b = v.bars[v.bars.length - 1], p = v.bars[v.bars.length - 2];
-      return { price: b.close, prev: p ? p.close : null, ts: null, barDate: stk.barDate(b.ts, v.region), q: { state: 'fresh', text: '' } };
+      return { price: b.close, prev: p ? p.close : null, ts: null, barDate: stk.barDate(b.ts), q: { state: 'fresh', text: '' } };
     }
     return { price: null, prev: null, ts: null, q: { state: qt === undefined ? 'loading' : 'none', text: '시세 없음' } };
   }
@@ -1248,7 +1248,7 @@
       return;
     }
     const c = ccy(v);
-    v.els.fundMeta.textContent = 'ETF' + (e.updated_at ? ' · ' + S.fmtDate(e.updated_at) + ' 기준' : '');
+    v.els.fundMeta.textContent = 'ETF' + (e.date ? ' · ' + S.fmtDate(e.date) + ' 기준' : '');
     b.appendChild(el('p', { className: 't-caption t-muted' }, ['ETF라 기업 재무 대신 NAV·괴리율을 보여줘요']));
     const aum = e.aum_eokwon == null ? '—' : e.aum_eokwon >= 10000
       ? '₩' + num(e.aum_eokwon / 10000, 1) + '조' : '₩' + num(e.aum_eokwon, 0) + '억';
@@ -1259,8 +1259,8 @@
       t('괴리율', S.fmtPnlPct(e.premium_pct, 2)),
       t('3개월 수익률', S.fmtPnlPct(e.return_3m_pct, 1), trendCls(e.return_3m_pct)),
       t('순자산', aum),
-      e.category ? t('분류', e.category) : null,
-      e.value_mwon != null ? t('거래대금', '₩' + num(e.value_mwon / 100, 0) + '억') : null,
+      e.index_name ? t('기초지수', e.index_name) : null,
+      e.value_eok != null ? t('거래대금', '₩' + num(e.value_eok, 0) + '억') : null,
     ]));
   }
   function downloadCsv(v, series) {

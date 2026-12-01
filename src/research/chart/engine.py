@@ -1,7 +1,7 @@
 """Multi-timeframe engine — load daily OHLCV, derive weekly/monthly, guard
 against look-ahead bias (D6).
 
-We store ONLY daily bars (src/market/store/ohlcv_store). Weekly/monthly are
+Daily bars come from the gateway (src/market/bars.py). Weekly/monthly are
 derived on the fly via market/resample.py. The single most important rule
 (D6): a signal must never be computed on an in-progress (not-yet-closed)
 weekly/monthly bar — that is peeking at the future. `drop_incomplete_bar`

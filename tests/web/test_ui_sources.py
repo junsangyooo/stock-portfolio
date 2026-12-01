@@ -2,7 +2,6 @@
 table whose number columns switch between today and the last 7 days, the
 check list on top in both views, fields shown by icon only, the state
 vocabulary and the word '글'. Static checks on the source file."""
-import json
 import re
 from pathlib import Path
 

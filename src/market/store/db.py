@@ -1,22 +1,19 @@
 """SQLite for the symbol book — data/market.db.
 
 The second book. portfolio.db holds one person's accounts, and this holds
-everything that is true about a *symbol* regardless of who owns it: bars,
-statements, valuation, sector, ETF facts and theme membership. The account
-book reads it and does not own it.
+what this app keeps about a *symbol* regardless of who owns it: statements,
+US sector tags, chart readings and theme membership. The account book reads
+it and does not own it.
 
-Why one file and not kr.db + us.db: `symbol_id` has been market-agnostic since
-2026-05-23 (`KR:` | `US:`), and the queries that matter cross markets — a
-total-assets roll-up, "which symbols are in this theme", a cross-sectional
-screen. Splitting by market would push a market branch back into every read
-path for no gain: the schema, the growth profile and the blast radius are the
-same on both sides. Only the *source* differs, and that is a pipeline concern.
+Not here, because the stock-information gateway already keeps them
+(market/source/stockinfo_source.py): bars, quotes, the symbol master, ETF facts, KR sectors
+and KR valuation. Tables this app used to fill with copies of those (ohlcv,
+valuation, etf) are no longer created; an existing file keeps them until
+they are dropped on purpose.
 
-Not here:
-  - the symbol master. data/universe/{kr,us}.json already is it (ops notes §3.3:
-    refreshed daily, searched in memory). A copy in SQLite would be a second truth.
-  - live quotes. quote_store stays an in-memory dict with a JSON flush; it is
-    written on every poll and would only buy disk writes here.
+Why one file and not kr.db + us.db: `symbol_id` is market-agnostic
+(`KR:` | `US:`) and the queries that matter cross markets. Splitting by market
+would push a market branch back into every read path for no gain.
 
 The other books are WAL and so is this one — cron pipelines write it while
 the dashboard reads.
@@ -30,28 +27,6 @@ from typing import Iterator
 from ...core import paths
 
 SCHEMA = """
--- Daily bars only. Weekly/monthly are resampled on read (market/resample.py).
--- WITHOUT ROWID: the primary key IS the table, so one symbol's bars sit
--- contiguously — the read pattern that matters ("last N bars of X") is a
--- range scan, and at ~8M rows the saved rowid index is worth the clause.
-CREATE TABLE IF NOT EXISTS ohlcv (
-  symbol_id  TEXT NOT NULL,
-  ts         INTEGER NOT NULL,          -- unix seconds at bar open
-  open       REAL, high REAL, low REAL, close REAL, volume REAL,
-  PRIMARY KEY (symbol_id, ts)
-) WITHOUT ROWID;
--- cross-sectional: every symbol on one date (screening, backtests)
-CREATE INDEX IF NOT EXISTS idx_ohlcv_ts ON ohlcv(ts);
-
-CREATE TABLE IF NOT EXISTS valuation (
-  symbol_id  TEXT NOT NULL,
-  ts         INTEGER NOT NULL,
-  per REAL, pbr REAL, psr REAL, eps REAL, bps REAL, dps REAL,
-  div_yield REAL, market_cap REAL,
-  PRIMARY KEY (symbol_id, ts)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_valuation_ts ON valuation(ts);
-
 -- One row per reporting period. A re-fetch of the same period overwrites
 -- (restatements). filed_at is the disclosure receipt date — the column the
 -- event-driven refresh keys off, so "is our copy older than the filing?" is
@@ -61,7 +36,7 @@ CREATE TABLE IF NOT EXISTS financials (
   period            TEXT NOT NULL,      -- '2024Q3' | '2024FY'
   fs_div            TEXT,               -- CFS | OFS
   report_date       TEXT,
-  source            TEXT,               -- dart | yfinance | sec
+  source            TEXT,               -- dart | edgar (older rows: dart-multi | yfinance)
   filed_at          TEXT,               -- ISO date of the disclosure itself
   revenue REAL, gross_profit REAL, operating_income REAL, net_income REAL,
   eps REAL, total_assets REAL, total_liabilities REAL, total_equity REAL,
@@ -75,16 +50,6 @@ CREATE TABLE IF NOT EXISTS sector (
   sector      TEXT,
   industry    TEXT,
   source      TEXT,
-  updated_at  TEXT NOT NULL
-);
-
--- Latest snapshot per ETF, overwritten. History lives in ohlcv.
--- `snapshot` is the source's own shape (naver_etf_source.shape) — NAV, AUM,
--- 괴리율, category — which varies by provider and has no business becoming
--- columns nobody queries.
-CREATE TABLE IF NOT EXISTS etf (
-  symbol_id   TEXT PRIMARY KEY,
-  snapshot    TEXT NOT NULL,            -- JSON
   updated_at  TEXT NOT NULL
 );
 

@@ -1,17 +1,15 @@
-"""Fundamental data collection for a given set of symbols.
+"""Fundamental collection for a given set of symbols: statements, and the
+sector tag of a US symbol (KR sectors come from the gateway).
 
-Backfills valuation (L1) + financials (L2). Financials
-change only on quarterly disclosure, so once-daily is plenty; this runs
-alongside the qualitative news batch at 06:00 KST.
-
-This only collects (sources → market.db). Judgment is the comprehensive
-analysis (src/research/analyze), which reads what is stored here.
+Statements change only on quarterly disclosure, so once a day is plenty; this
+runs at 06:10 KST. It only collects (sources → market.db); judgment is the
+comprehensive analysis (src/research/analyze), which reads what is stored.
 
 Usage:
   python -m src.market.pipeline.fundamental_job --symbols KR:005930,US:NVDA [--years 4]
 
 Designed for cron — exits 0 on partial success, non-zero only if every symbol
-failed. A symbol whose sector tag could not be fetched keeps its stored tag
+failed. A US symbol whose sector tag could not be fetched keeps its stored tag
 and is named in `sector_failed` (the sources page counts it as a problem).
 """
 from __future__ import annotations
@@ -22,20 +20,21 @@ import sys
 from typing import Optional
 
 from ...core import kst
+from ...core.paths import split_symbol
 from . import fundamental_backfill
 
 
-def _refresh_sector(sid: str) -> tuple[Optional[str], Optional[str]]:
-    """Refetch the sector tag if the cache is missing/stale. Returns
+def _refresh_us_sector(sid: str) -> tuple[Optional[str], Optional[str]]:
+    """Refetch a US sector tag if the stored one is missing/stale. Returns
     (sector, error): on a failed fetch the stored tag stays as it was — an
     error is not "no sector" — and the error is the caller's to report."""
     from ..store import sector_store
     stored = (sector_store.read(sid) or {}).get("sector")
     if sector_store.is_fresh(sid):
         return stored, None
-    from ..source import sector_source
+    from ..source import yahoo_source
     try:
-        tag = sector_source.fetch(sid)
+        tag = yahoo_source.sector(sid)
     except Exception as e:  # noqa: BLE001 — SourceError and kin, per symbol
         return stored, str(e)[:200]
     sector_store.write(sid, tag.get("sector"), tag.get("industry"))
@@ -43,7 +42,7 @@ def _refresh_sector(sid: str) -> tuple[Optional[str], Optional[str]]:
 
 
 def run(symbols, years: int = 4) -> dict:
-    """Backfill financials + valuation (+ sector tag) for each symbol.
+    """Statements (+ the US sector tag) for each symbol.
 
     `symbols` is required. This module belongs to the shared market layer and
     does not get to ask an account book what it holds — whoever schedules the
@@ -54,9 +53,10 @@ def run(symbols, years: int = 4) -> dict:
     for sid in symbols:
         try:
             r = fundamental_backfill.fill_one(sid, years=years)
-            r["sector"], err = _refresh_sector(sid)
-            if err:
-                r["sector_error"] = err
+            if split_symbol(sid)[0] == "US":
+                r["sector"], err = _refresh_us_sector(sid)
+                if err:
+                    r["sector_error"] = err
             results.append(r)
             ok += 1
         except Exception as e:  # noqa: BLE001 — keep going, report per-symbol

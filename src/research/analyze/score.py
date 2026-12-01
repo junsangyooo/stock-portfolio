@@ -28,7 +28,6 @@ from datetime import date, datetime
 from typing import Iterable, Optional
 
 from ...core import paths
-from ...core.kst import KST
 
 HORIZONS = (5, 10, 20)          # trading days
 FLAT_PCT = 3.0                  # a neutral call is right while price stays here
@@ -43,19 +42,14 @@ _CLAIM = {"buy": "up", "strong_buy": "up", "sell": "down",
           "strong_sell": "down", "neutral": "flat"}
 
 
-def _to_date(ts) -> date:
-    return datetime.fromtimestamp(int(ts), KST).date()
-
-
 def _bars(symbol_id: str, n: int = 240) -> list[tuple]:
-    """(date, high, low, close) ascending — the price side of the answer."""
-    from ...market.store import ohlcv_store
-    df = ohlcv_store.read(symbol_id, n=n)
-    if df.empty:
-        return []
-    df = df.sort_values("ts")
-    return [(_to_date(r.ts), float(r.high), float(r.low), float(r.close))
-            for r in df.itertuples()]
+    """(date, high, low, close) ascending, the newest `n` — the price side of
+    the answer."""
+    from ...market import bars
+    got = [r for r in bars.rows(symbol_id, bars.start_for(n * 2 + 14))
+           if r.get("close") is not None][-n:]
+    return [(date.fromisoformat(r["date"]), float(r.get("high") or r["close"]),
+             float(r.get("low") or r["close"]), float(r["close"])) for r in got]
 
 
 def _stored(symbol_ids: Optional[Iterable[str]] = None) -> list[tuple]:

@@ -18,8 +18,8 @@ and the code is shaped around one person's workflow.
 - **Portfolio book** — holdings, cash, trade history and daily asset snapshots per account, in KRW
   and USD, with P&L against live quotes.
 - **Market data** — daily OHLCV, quotes, financial statements, valuation, sector tags and ETF facts
-  for Korean and US symbols, with a symbol master covering KOSPI, KOSDAQ, KR ETFs, NASDAQ, NYSE
-  and AMEX.
+  for Korean and US symbols, with a symbol master covering KOSPI, KOSDAQ, KONEX, KR ETFs, NASDAQ,
+  NYSE and AMEX — read from a shared market-data gateway on the same host.
 - **Chart engine** — 15 technical indicators across trend, momentum, volatility and volume, plus
   structure detection (swing extrema, support/resistance levels, trendlines, divergences,
   patterns) on daily, weekly and monthly bars, with a guard against reading unfinished bars.
@@ -50,8 +50,8 @@ and the code is shaped around one person's workflow.
                                         │ reads (never the other way)
         ┌───────────────────────────────▼──────────────────────────────────────┐
         │  shared layer                                                        │
-        │    universe   symbol master (KR + US)                                │
-        │    market     sources → stores → pipelines (OHLCV, statements, ETF)  │
+        │    universe   symbol master (KR + US, from the gateway)              │
+        │    market     gateway reads · statements · stores · pipelines       │
         │    research   chart · fundamental · news · analyze                   │
         │    core       paths · secrets · LLM backends · jobs · backup · usage │
         └───────────────┬───────────────────────────────┬──────────────────────┘
@@ -71,11 +71,19 @@ app. `market.db` and `news.db` are shared facts any layer can read. All three ar
 mode, backed up nightly with `VACUUM INTO` and an integrity check before the copy replaces the
 previous one.
 
+**One gateway for market data.** Bars, quotes, the symbol master, ETF facts, KR sectors and KR
+valuation come from stock-information, a separate service on the same host that owns every
+exchange, broker and FX connection with its keys and rate limits. The app reads its files
+read-only through its client (`src/market/source/stockinfo_source.py` is the only module that imports it) and
+asks its local address only for live quotes and US symbols it has not seen yet; nothing is copied
+into this app's databases. The app still calls three sources the gateway does not serve yet: full
+KR statements from OpenDART, US statements from SEC EDGAR, and intraday bars plus US sector tags
+from Yahoo Finance.
+
 **Scheduled jobs do the collecting; the web process only reads.** Cron runs the news cycle,
-fundamentals, ETF snapshots, closing snapshots after each market's close, the KR screener cache,
-the symbol master refresh and the evening analysis batch. The schedule lives in
-`deploy/portfolio.cron` and is installed between markers so it can share a crontab with other
-apps.
+statements, closing snapshots once each market's close is on file, the nightly KR factor table
+and the evening analysis batch. The schedule lives in `deploy/portfolio.cron` and is installed
+between markers so it can share a crontab with other apps.
 
 ## AI layer
 
@@ -117,26 +125,25 @@ Design choices that shape the AI layer:
 
 | Data | Source |
 |---|---|
-| KR prices, symbol master, market-wide fundamentals | KRX via `pykrx`, `FinanceDataReader` |
-| US prices, KR fallback, sector tags | `yfinance` |
-| KR financial statements | OpenDART API |
+| KR daily bars (adjusted), symbol master, ETF NAV and net assets, sectors, valuation | The gateway (KRX official API and web data, DART disclosures) |
+| Live quotes, US daily bars, US symbol master, US conditional screener | The gateway (Korea Investment & Securities Open API) |
+| KR financial statements (full) | OpenDART API |
 | US financial statements (full XBRL history) | SEC EDGAR `companyfacts` API |
-| US conditional screener | Korea Investment & Securities (KIS) Open API |
-| KR ETF list with NAV and AUM | Naver Finance ETF endpoint |
+| Intraday bars, US sector tags | `yfinance` |
 | News and research | A curated set of feeds across 23 themes |
 | Alerts | Discord webhook |
 
-Each market source is an adapter behind a common interface, and a failed fetch raises instead of
-returning an empty frame, so a dead source never looks like a symbol with no data. Outbound calls
-go through token-bucket rate limiters. KR valuation (PER, PBR, market cap) is derived from DART
-statements and the close series, since no free source provides it reliably.
+A source that fails raises instead of returning an empty frame, so a dead source never looks like
+a symbol with no data, and a gateway that cannot be reached shows on the sources page. KR
+valuation is the gateway's (the exchange's market cap against statements known by that day), so
+every app on the host reads the same number; US valuation is computed here from EDGAR statements
+and the gateway's closes.
 
 ## Stack
 
 - **Backend:** Python 3, FastAPI, Uvicorn, Pydantic, pandas, NumPy, SciPy, PyArrow (parquet caches),
   SQLite
-- **Data clients:** requests, httpx, BeautifulSoup, lxml, pykrx, FinanceDataReader,
-  yfinance, OpenDartReader
+- **Data clients:** the gateway's standard-library client, requests, httpx, yfinance
 - **AI:** Claude Code CLI (`claude -p`, Haiku / Sonnet / Opus 5.5), llama.cpp in Docker serving Qwen
 - **Frontend:** server-rendered HTML with vanilla JS and CSS, hand-drawn SVG charts, design tokens
   exported from Figma into `theme.json`, Pretendard variable font, Lucide icons — no build step
@@ -165,9 +172,9 @@ statements and the close series, since no free source provides it reliably.
 stock-portfolio/
 ├── deploy/            deploy.sh · systemd unit · nginx config · crontab block · logrotate · icon builder
 ├── src/
-│   ├── core/          paths · KST time · secrets · rate limits · LLM backends · jobs · usage · backup
-│   ├── universe/      symbol master build, refresh and search
-│   ├── market/        source adapters · stores · pipelines · calendar · peers · KR valuation
+│   ├── core/          paths · KST time · secrets · LLM backends · jobs · usage · backup
+│   ├── universe/      symbol master search (the gateway's)
+│   ├── market/        gateway reads · DART/EDGAR/yahoo · stores · statements job · factor table · peers
 │   ├── research/
 │   │   ├── chart/        indicators/ · structure/ · multi-timeframe engine
 │   │   ├── fundamental/  statement assembly and quality metrics
@@ -205,12 +212,17 @@ size literals outside the tokens, mobile-first breakpoints, a fixed set of butto
 ```bash
 uv venv .venv && source .venv/bin/activate
 uv pip install -r requirements.lock.txt
-set -a && source ~/.claude/secrets/.env && set +a     # KRX, DART, KIS, Discord keys
+set -a && source ~/.claude/secrets/.env && set +a     # DART and Discord keys
 
 python -m src.dashboard_web.server --port 8888
 ```
 
-Tests run from the same environment in another shell:
+Market data needs the gateway: its client is imported from `STOCKINFO_APP`
+(default `/home/ubuntu/stock-information/app`), and its files are read from the folder next to it.
+Without it the pages open but show no bars or quotes.
+
+Tests run from the same environment in another shell; they replace the gateway with an
+in-memory fake (`tests/fake_gateway.py`) and need neither it nor the network:
 
 ```bash
 pytest tests/

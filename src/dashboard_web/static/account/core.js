@@ -300,8 +300,8 @@
   }
   // ACC.warm()            열 때: 모든 보유, 5분 안의 시세면 그대로 ('시세 받는 중')
   // ACC.warm(true)        장중 5분마다: 열린 시장 종목만, 조용히
-  // ACC.refreshQuotes()   ↻: POST /api/market/refresh (보유 종목 일봉 갭필 + 시세
-  //                       새로) 뒤 계좌를 다시 읽는다 ('새로 받는 중')
+  // ACC.refreshQuotes()   ↻: POST /api/market/refresh (보유 종목 시세 새로) 뒤
+  //                       계좌를 다시 읽는다 ('새로 받는 중')
   ACC.warm = async function (onlyOpen, maxAge) {
     const d = ACC.data;
     if (!d) return;
@@ -332,11 +332,11 @@
       setWarm('error', 'refresh');
       return;
     }
-    // new bars: the stock view's and the trade dialog's caches start over
+    // the stock view's and the trade dialog's caches start over (today's bar moves with the quote)
     if (ACC.stk && ACC.stk.forget) ['daily:', 'bars:', 'quote:'].forEach(k => ACC.stk.forget(k));
     await ACC.reload({ quiet: true });
     setWarm('ok', 'refresh');
-    if (res && res.failed > 0) ACC.toast('일봉을 받지 못한 종목이 ' + res.failed + '개 있어요 · 저장된 숫자를 보여 줘요', { kind: 'err' });
+    if (res && res.failed > 0) ACC.toast('시세를 받지 못한 종목이 ' + res.failed + '개 있어요 · 저장된 숫자를 보여 줘요', { kind: 'err' });
   };
   // 장중 5분마다: 서버 달력을 다시 묻고, 열린 시장이 있으면 그 종목만 데운다.
   // 열림·마감이 바뀌었으면(장 시작, 마감) 계좌를 다시 읽어 라벨을 바꾼다.

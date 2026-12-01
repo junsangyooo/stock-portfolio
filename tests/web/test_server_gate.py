@@ -129,4 +129,4 @@ def test_sources_page_is_served_and_its_data_opens_with_any_session(tmp_path, mo
     c.cookies.set(security.COOKIE_PREFIX + "junisa", security.make_session_token("junisa"))
     r = c.get("/api/health/sources")
     assert r.status_code == 200
-    assert {"news", "pipeline", "market", "universe", "jobs"} <= set(r.json())
+    assert {"news", "pipeline", "market", "gateway", "jobs"} <= set(r.json())

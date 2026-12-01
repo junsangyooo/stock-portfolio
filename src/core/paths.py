@@ -1,12 +1,16 @@
 """Filesystem layout for stock-portfolio.
 
   data/portfolio.db                                 — SQLite (ledger: accounts, holdings, trades, cash, snapshots + chat_sessions)
-  data/market.db                                    — SQLite (ohlcv, valuation, financials, sector, etf, symbol_themes)
+  data/market.db                                    — SQLite (financials, US sector, chart_facts, symbol_themes)
   data/news.db                                      — SQLite (signals, signal_themes, theme_daily/weekly/monthly)
-  data/universe/{kr,us}.json                        — symbol master (daily refresh)
   data/market/quote/last.json                       — last-known quote snapshot
-  data/universe/dart_corp_codes.json                — KR code → DART corp_code map
+  data/market/kr_factors/{YYYY-MM-DD}.parquet       — whole-market KR factor table (nightly)
+  data/universe/us.json                             — the last US listing built here (news names only)
+  data/universe/edgar_ciks.json                     — SEC ticker → CIK map (weekly)
   data/analysis/{MARKET}_{CODE}/{YYYYMMDD}.json          — comprehensive analysis results
+
+Bars, quotes, the KR symbol master, ETF facts, KR sectors and KR valuation are
+not here: they are read from the stock-information gateway (market/source/stockinfo_source.py).
 """
 from __future__ import annotations
 
@@ -17,8 +21,8 @@ DATA = ROOT / "data"
 
 DB_PATH = DATA / "portfolio.db"
 
-# The symbol book: bars, statements, valuation, sector, ETF facts and theme
-# membership — everything true about a symbol regardless of who owns it. The
+# The symbol book: what this app keeps about a symbol regardless of who owns
+# it — statements, US sector tags, chart readings and theme membership. The
 # account book reads it and does not own it. See src/market/store/db.py.
 MARKET_DB_PATH = DATA / "market.db"
 
@@ -41,9 +45,6 @@ LOGS_DIR = DATA / "logs"
 # working directory. See core/llm.py, tool lockdown.
 CHAT_CWD = DATA / "chat_sandbox"
 BACKUP_DIR = DATA / "backup"
-
-# KR stock code (6-digit) → DART 8-digit corp_code mapping, cached once.
-DART_CORP_CODES = UNIVERSE_DIR / "dart_corp_codes.json"
 
 
 def ensure_dirs() -> None:

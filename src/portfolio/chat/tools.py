@@ -11,10 +11,10 @@ core.security.chat_binding). No command takes an account id, so the agent has
 no argument with which to name another. Without a valid binding they refuse.
 
 Market, analysis and news commands know no account. They read what the
-shared layers expose; `chart` and `fundamental` also write market.db on a
-symbol's first sight (`_ensure_tracked` pulls its OHLCV, `fundamental` its
-statements) so an untracked candidate can be examined at all — shared facts
-about a symbol, never the account book. One JSON object goes to stdout;
+shared layers expose; bars come from the gateway, which fetches a US symbol on
+its first read, and `fundamental` writes market.db with a symbol's statements
+on first sight, so an untracked candidate can be examined at all — shared
+facts about a symbol, never the account book. One JSON object goes to stdout;
 failures come back as {"error": ...} with exit 0 so the model can read and
 recover from them.
 
@@ -38,20 +38,22 @@ Commands:
   theme_history <theme_id> [k=v]  kind=daily|weekly|monthly since= until=
                               limit= offset=
   catalog                     themes with definitions, sources with status
-  screen k=v ...              KR whole-market factor screen (pykrx daily);
-                              market=NASD|NYSE|AMEX면 KIS 해외조건검색으로 전환
+  screen k=v ...              KR whole-market factor screen (nightly table of
+                              the gateway's valuation; PER·EPS empty until it
+                              carries net income);
+                              market=NASD|NYSE|AMEX면 해외조건검색으로 전환
                               (US 키: per/eps/price/rate/volume/mcap/value
                                _min|_max — mcap·value는 백만달러)
-                              keys: per_min per_max pbr_min pbr_max div_min
-                                    eps_min mcap_min mcap_max value_min
-                                    market=KOSPI|KOSDAQ sort limit
+                              keys: per_min per_max pbr_min pbr_max psr_max
+                                    div_min eps_min mcap_min mcap_max value_min
+                                    market=KOSPI|KOSDAQ|KONEX sort limit
                               (억원 단위: mcap_*, value_min. div=배당수익률 %)
   theme_symbols <theme_id>    theme → symbols (tagged + news-mentioned)
                               opt: days=7 limit=30
 
-stdout carries the JSON and nothing else: pykrx prints a KRX login warning
-straight to stdout, so command output is captured and only the result object
-is written to the real stream.
+stdout carries the JSON and nothing else: a dependency that prints (yfinance
+does) would sit in front of it, so command output is captured and only the
+result object is written to the real stream.
 """
 from __future__ import annotations
 
@@ -171,33 +173,22 @@ def _cmd_quote(symbol_id: str) -> dict:
     return quotes.quotes([_sid(symbol_id)])
 
 
-def _ensure_tracked(symbol_id: str) -> None:
-    """First sight of a symbol: pull ~3y OHLCV on the spot (≈2s).
-
-    chart/fundamental only read stored bars, so an untracked symbol used
-    to come back no_data — the discovery agent found candidates in the news
-    and then could not examine a single one of them (cycle #1, 2026-08-26).
-    """
-    from ...market.store import ohlcv_store
-    if ohlcv_store.last_ts(symbol_id) == 0:
-        from ...market.pipeline.gap_filler import fill_one
-        fill_one(symbol_id)
-
-
 def _cmd_chart(symbol_id: str) -> dict:
+    from ...market import bars
     from ...research.chart import facts
     sid = _sid(symbol_id)
-    _ensure_tracked(sid)
+    bars.track(sid)                            # a US symbol on first sight (~12s)
     return facts.collect_facts(sid, persist=False)
 
 
 def _cmd_fundamental(symbol_id: str) -> dict:
+    from ...market import bars
     from ...market.store import financials_store
     from ...research.fundamental.assemble import assemble_display
     from ...universe import search as uni_search
     sid = _sid(symbol_id)
-    _ensure_tracked(sid)                       # valuation derives from closes
-    if financials_store.read(sid).empty:       # first sight: statements too (~5s)
+    bars.track(sid)                            # US valuation needs its closes
+    if financials_store.read(sid).empty:       # first sight: statements (~5s)
         from ...market.pipeline.fundamental_backfill import fill_one
         fill_one(sid)
     facts = assemble_display(
@@ -264,13 +255,16 @@ def _cmd_catalog() -> dict:
     return read.catalog()
 
 
-_SCREEN_NUM_KEYS = {"per_min", "per_max", "pbr_min", "pbr_max", "div_min",
-                    "eps_min", "mcap_min", "mcap_max", "value_min", "limit"}
-_SCREEN_COLS = {"per": "per", "pbr": "pbr", "div": "div", "eps": "eps",
-                "mcap": "mcap_eok", "value": "value_eok"}   # key stem -> column
+_SCREEN_NUM_KEYS = {"per_min", "per_max", "pbr_min", "pbr_max", "psr_max",
+                    "div_min", "eps_min", "mcap_min", "mcap_max", "value_min",
+                    "limit"}
+_SCREEN_COLS = {"per": "per", "pbr": "pbr", "psr": "psr", "div": "div",
+                "eps": "eps", "mcap": "mcap_eok",
+                "value": "value_eok"}   # key stem -> column
 _SCREEN_SORTS = {  # key -> (column, ascending)
-    "per": ("per", True), "pbr": ("pbr", True), "div": ("div", False),
-    "mcap": ("mcap_eok", False), "value": ("value_eok", False),
+    "per": ("per", True), "pbr": ("pbr", True), "psr": ("psr", True),
+    "div": ("div", False), "mcap": ("mcap_eok", False),
+    "value": ("value_eok", False),
 }
 
 _US_EXCHANGES = {"NASD", "NASDAQ", "NAS", "NYSE", "NYS", "AMEX", "AMS"}
@@ -280,8 +274,9 @@ _US_SCREEN_KEYS = {"per": "per", "eps": "eps", "price": "price",
 
 
 def _screen_us(market: str, args) -> dict:
-    """KIS 해외주식조건검색 (HHDFS76410000). 키: per/eps/price/rate/volume
-    _min|_max, mcap·value(_min|_max, 백만달러), limit. PBR·배당 필터 없음."""
+    """해외주식조건검색 (the gateway passes it to the broker). 키: per/eps/
+    price/rate/volume _min|_max, mcap·value(_min|_max, 백만달러), limit.
+    PBR·배당 필터 없음."""
     filters, limit = {}, 30
     for a in args:
         k, sep, v = a.partition("=")
@@ -298,8 +293,8 @@ def _screen_us(market: str, args) -> dict:
                 f"US screen keys are {sorted(_US_SCREEN_KEYS)}(_min|_max), "
                 f"market, limit — got {k!r}")
         filters[f"{_US_SCREEN_KEYS[stem]}_{bound}"] = float(v)
-    from ...market.source import us_screener
-    return us_screener.screen(market, filters, limit=limit)
+    from ...market import us_screen
+    return us_screen.screen(market, filters, limit=limit)
 
 
 def _cmd_screen(*args: str) -> dict:
@@ -323,42 +318,34 @@ def _cmd_screen(*args: str) -> dict:
         else:
             raise ValueError(f"unknown screen key {k!r}")
 
-    from ...market.source import krx_screener
-    from ...universe import search as uni_search
-    date, df = krx_screener.load()
+    from ...market import screener
+    date, df = screener.load()
 
+    if "market" in filters:
+        df = df[df["market"] == filters["market"]]
     for stem, col in _SCREEN_COLS.items():
         if f"{stem}_min" in filters:
             df = df[df[col] >= filters[f"{stem}_min"]]
         if f"{stem}_max" in filters:
             df = df[df[col] <= filters[f"{stem}_max"]]
-            if stem in ("per", "pbr"):
-                # PER/PBR upper bounds imply >0 — pykrx reports 0 for 적자/미산출.
+            if stem in ("per", "pbr", "psr"):
+                # an upper bound on a ratio means a positive one — a loss is not cheap
                 df = df[df[col] > 0]
 
     sort_col, asc = _SCREEN_SORTS[filters.get(
         "sort", "per" if "per_max" in filters else "mcap")]
-    df = df.sort_values(sort_col, ascending=asc)
+    df = df.sort_values(sort_col, ascending=asc, na_position="last")
 
-    matched = len(df)
     limit = max(1, min(20, int(filters.get("limit", 10))))
-    rows = []
-    for code, r in df.iterrows():
-        info = uni_search.get(f"KR:{code}") or {}
-        market = info.get("market")
-        if "market" in filters and market != filters["market"]:
-            continue
-        rows.append({
-            "symbol_id": f"KR:{code}", "name": info.get("name_kr"),
-            "market": market, "per": r["per"], "pbr": r["pbr"],
-            "eps": r["eps"], "div": r["div"],
-            "mcap_eok": r["mcap_eok"], "value_eok": r["value_eok"],
-        })
-        if len(rows) >= limit:
-            break
-    return {"date": date, "filters": filters, "matched": matched,
+    cols = ["name", "market", "sector", "per", "pbr", "psr", "eps", "div",
+            "mcap_eok", "value_eok"]
+    page = df.head(limit)[cols]
+    page = page.astype(object).where(page.notna(), None)     # NaN → null
+    rows = [{"symbol_id": f"KR:{code}", **r.to_dict()} for code, r in page.iterrows()]
+    return {"date": date, "filters": filters, "matched": len(df),
             "returned": len(rows), "results": rows,
-            "note": "matched = market 필터 적용 전 건수. 억원 단위: mcap_eok/value_eok"}
+            "note": "억원 단위: mcap_eok/value_eok. PER·EPS는 창구 공시 자료에 "
+                    "당기순이익이 들어올 때까지 비어 있다(per_*·eps_* 조건은 0건)"}
 
 
 def _cmd_theme_symbols(theme_id: str, *args: str) -> dict:
@@ -434,9 +421,9 @@ def dump_capped(out) -> str:
 
 
 def main(argv: list[str]) -> int:
-    # Dependencies print to stdout (pykrx: "KRX 로그인 실패: ..."), which would
-    # sit in front of the JSON the model has to read. Swallow anything the
-    # command writes and emit only the result object.
+    # A dependency that prints to stdout would sit in front of the JSON the
+    # model has to read. Swallow anything the command writes and emit only
+    # the result object.
     noise = io.StringIO()
     try:
         with contextlib.redirect_stdout(noise):

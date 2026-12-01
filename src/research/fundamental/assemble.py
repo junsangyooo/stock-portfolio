@@ -1,18 +1,19 @@
 """Fundamental facts — per-symbol 재무 assembly, no LLM.
 
-Reads the symbol's ALREADY-COLLECTED valuation + financials (the daily 06:00
-KST batch does the collecting — see src/market/pipeline/fundamental_job.py)
-and shapes them for two readers:
+Reads the symbol's statements (collected by the 06:10 KST job — see
+src/market/pipeline/fundamental_job.py) and its valuation, sector and ETF
+facts (read from the gateway, or for US valuation computed on read — see
+market/valuation.py), and shapes them for two readers:
 
   assemble_inputs      — enriched L1/L2/L3 snapshot + trend series + quality
                          metrics (QoE/Sloan/Altman Z/Piotroski F) + valuation
                          band + sector tag. The fundamental domain of
                          src/research/analyze, which reads it next to chart
                          and news with fundamental_rules.md as the dictionary.
-  assemble_etf_inputs  — the ETF shape of the same (snapshot + holdings).
+  assemble_etf_inputs  — the ETF shape of the same (NAV, premium, net assets).
   assemble_display     — the 재무 tab's statements and metrics.
   assemble_page        — assemble_display + the stock page's tiles (peer
-                         percentiles, the ETF NAV snapshot); what
+                         percentiles, the ETF facts); what
                          GET /api/analysis/fundamental/{m}/{c}/facts returns.
 
 Judgment does not happen here: a domain judged alone hardens a one-dimensional
@@ -21,35 +22,32 @@ conclusion the later merge cannot undo.
 from __future__ import annotations
 
 import logging
-import math
 from typing import Optional
 
-from ...market.store import valuation_store, financials_store, sector_store, etf_store
-from ...market import fundamental_metrics, peer
+from ...market.store import financials_store
+from ...market import etf, fundamental_metrics, peer, sector, valuation as market_valuation
 
 log = logging.getLogger(__name__)
 
 
-def _valuation_band(symbol_id: str, valuation: dict) -> dict:
+def _valuation_band(hist: Optional[list], valuation: dict) -> dict:
     """The symbol's own PER/PBR band position (value axis).
 
     Percentile of the latest PER/PBR within its own trailing history — answers
-    "cheap vs my own past?". KR has native daily history; US valuation accrues
-    one point per fetch date, so its band is sparse (returns None until enough
-    points). Honest by construction."""
-    df = valuation_store.read(symbol_id)
-    if df.empty:
+    "cheap vs my own past?". US only for now: KR valuation is the gateway's,
+    one day per call, and a series is not served yet (the peer percentile
+    covers KR instead). Honest by construction."""
+    if not hist:
         return {"available": False}
 
     def _clean(col):
-        return [v for v in df[col].tolist()
-                if v is not None and not (isinstance(v, float) and math.isnan(v))]
+        return [r[col] for r in hist if r.get(col) is not None]
 
     per_hist, pbr_hist = _clean("per"), _clean("pbr")
     per_now, pbr_now = valuation.get("per"), valuation.get("pbr")
     out = {
         "available": True,
-        "window_n": len(df),
+        "window_n": len(hist),
         "per_pctile": fundamental_metrics.percentile_rank(per_hist, per_now),
         "pbr_pctile": fundamental_metrics.percentile_rank(pbr_hist, pbr_now),
     }
@@ -60,30 +58,15 @@ def _valuation_band(symbol_id: str, valuation: dict) -> dict:
     return out
 
 
-def _is_etf(symbol_id: str) -> bool:
-    """Universe-driven ETF check (routes assemble_display to the ETF shape).
-    Returns False on any failure so the regular path still runs."""
-    try:
-        from ...universe import search as uni_search
-        return bool((uni_search.get(symbol_id) or {}).get("is_etf"))
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _sector(symbol_id: str) -> dict:
-    rec = sector_store.read(symbol_id) or {}
-    return {"sector": rec.get("sector"), "industry": rec.get("industry")}
-
-
 def assemble_etf_inputs(symbol_id: str) -> dict:
-    """ETF-specific input snapshot. NAV / 괴리율 / 3M return / AUM (from
-    Naver via etf_store, refreshed by src.market.pipeline.etf_job). No
+    """ETF-specific input snapshot: NAV / 괴리율 / 3M return / net assets /
+    underlying index, from the exchange's official row (market/etf.py). No
     statements, no per-share valuation — those don't apply to ETFs."""
-    snap = etf_store.read(symbol_id) or {}
+    snap = etf.facts(symbol_id) or {}
     return {
         "is_etf": True,
-        "etf": snap,
-        "sector": _sector(symbol_id),
+        "etf": snap or None,             # the page says "no facts" for None, not for {}
+        "sector": {"sector": None, "industry": None},
         "data_available": {
             "etf_snapshot": bool(snap),
             "nav": snap.get("nav") is not None,
@@ -93,20 +76,23 @@ def assemble_etf_inputs(symbol_id: str) -> dict:
 
 
 def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
-    """Gather the enriched L1/L2/L3 snapshot from the (pre-collected) stores.
+    """Gather the enriched L1/L2/L3 snapshot.
 
-    Read-only — does NOT fetch from DART/yfinance. Collection is the daily
-    batch's job; this reads only what is already stored. `rows` passes the
-    statement rows a caller already read.
+    Does NOT fetch statements from DART/EDGAR — collection is the daily job's;
+    this reads only what is stored. Valuation and sector are read from the
+    gateway. `rows` passes the statement rows a caller already read.
 
     Enriched so the dictionary's trend / F-Score / band / sector entries have
     numbers to point at:
       - derived_series : last 8 periods of margins/ROE/debt/YoY (trends)
       - quality        : QoE, Sloan accrual, Altman Z, partial Piotroski F
       - valuation_band : PER/PBR percentile vs the symbol's own history
-      - sector         : GICS-style sector/industry tag (for §E correction)
+      - sector         : sector/industry tag (for §E correction) — KR the
+                         exchange's index / standard classification, US yahoo's
     """
-    valuation = valuation_store.latest(symbol_id)
+    hist = market_valuation.history(symbol_id)      # US: one read serves both
+    latest_v = hist[-1] if hist else market_valuation.latest(symbol_id)
+    valuation = {k: v for k, v in latest_v.items() if k != "date"}
     if rows is None:
         rows = financials_store.rows_as_dicts(symbol_id)
     latest = rows[-1] if rows else {}
@@ -123,7 +109,7 @@ def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
         "piotroski_f": fundamental_metrics.piotroski_f(latest, prior),
     } if latest else {}
 
-    sector = _sector(symbol_id)
+    tag = sector.read(symbol_id)
     return {
         "valuation": valuation,
         "financials_latest": latest,
@@ -132,12 +118,12 @@ def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
         "derived": derived,
         "derived_series": fundamental_metrics.derived_series(rows, last_n=8),
         "quality": quality,
-        "valuation_band": _valuation_band(symbol_id, valuation),
-        "sector": sector,
+        "valuation_band": _valuation_band(hist, valuation),
+        "sector": tag,
         "data_available": {
             "valuation": bool(valuation),
             "financials": bool(latest),
-            "sector": bool(sector["sector"]),
+            "sector": bool(tag["sector"]),
         },
     }
 
@@ -152,7 +138,8 @@ def assemble_display(symbol_id: str, name: Optional[str] = None,
     """
     head = {"symbol_id": symbol_id, "name": name or symbol_id,
             "kind": "fundamental_facts"}
-    if _is_etf(symbol_id):
+    from ...universe import search as uni_search
+    if uni_search.is_etf(symbol_id):
         # ETFs have no statements
         return {**head, "financials_series": [], **assemble_etf_inputs(symbol_id)}
     # One read serves both: the table is the newest `n_periods_table` rows.
@@ -162,10 +149,10 @@ def assemble_display(symbol_id: str, name: Optional[str] = None,
 
 
 def assemble_page(symbol_id: str, name: Optional[str] = None) -> dict:
-    """The stock page's 재무 facts (no LLM): assemble_display, plus where the
-    symbol sits among its peers and, for an ETF, its NAV snapshot. Never
-    raises — a missing store or a failed tile comes back as `error` beside
-    what could be read, so the tab still opens."""
+    """The stock page's 재무 facts (no LLM): assemble_display (an ETF's facts
+    included) plus where the symbol sits among its peers. Never raises — a
+    failed read or tile comes back as `error` beside what could be read, so
+    the tab still opens."""
     try:
         facts = assemble_display(symbol_id, name=name)
     except Exception as e:  # noqa: BLE001 — a missing store must not 500 the tab
@@ -175,9 +162,4 @@ def assemble_page(symbol_id: str, name: Optional[str] = None) -> dict:
         facts["peer"] = peer.percentiles(symbol_id)
     except Exception as e:  # noqa: BLE001 — a tile, not the tab
         facts["peer"] = {"error": str(e)[:200]}
-    try:
-        facts["etf"] = etf_store.read(symbol_id)
-    except Exception as e:  # noqa: BLE001 — a tile, not the tab
-        log.warning("etf snapshot %s failed: %s", symbol_id, e)
-        facts["etf"] = None
     return facts

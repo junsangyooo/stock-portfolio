@@ -1,9 +1,9 @@
-"""Sector/industry tag store — data/market.db, table `sector`.
+"""US sector/industry tags — data/market.db, table `sector`.
 
-Sector is (nearly) static, so the daily batch only refetches when the cache is
-missing or stale. The comprehensive analysis reads it (research/fundamental
-assembles it) next to fundamental_rules.md §E's sector-relative norms, and
-market/peer.py groups peers by it.
+The gateway has KR sectors (market/sector.py reads them there) but no US ones
+yet, so the nightly fundamental job stores yahoo's tag for each US symbol it
+is given. Sector is (nearly) static: it refetches only when the stored tag is
+missing or stale.
 """
 from __future__ import annotations
 

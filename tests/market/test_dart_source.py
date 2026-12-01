@@ -2,7 +2,7 @@
 import pytest
 
 from src.market.source.base import FinancialRow
-from src.market.source.dart_source import (_parse_amount, _pick_common_dps,
+from src.market.source.dart_source import (_parse_amount,
                                            derive_quarter_cf, REPRT)
 
 
@@ -68,18 +68,6 @@ def test_derive_quarter_cf_years_independent():
     assert rows[1].operating_cf is None            # 2025Q1 absent
 
 
-def test_pick_common_dps():
-    recs = [
-        {"se": "주당액면가액(원)", "stock_knd": "-", "thstrm": "100"},
-        {"se": "주당 현금배당금(원)", "stock_knd": "우선주", "thstrm": "1,669"},
-        {"se": "주당 현금배당금(원)", "stock_knd": "보통주", "thstrm": "1,668"},
-    ]
-    assert _pick_common_dps(recs) == 1668.0
-    assert _pick_common_dps([{"se": "주당 현금배당금(원)",
-                              "stock_knd": "보통주", "thstrm": "-"}]) is None
-    assert _pick_common_dps([]) is None
-
-
 # ── 2026-10-14: totals by IFRS id, filing date, honest failures ────────────
 
 def test_equity_and_liabilities_total_is_not_taken_for_liabilities():
@@ -125,3 +113,19 @@ def test_a_rows_own_filing_date_is_stored():
     assert financials_store.latest_filed_at(["KR:000001"]) == {"KR:000001": "2026-03-18"}
     financials_store.write("KR:000001", [FinancialRow(period="2025FY", source="dart", revenue=2)])
     assert financials_store.latest_filed_at(["KR:000001"]) == {"KR:000001": "2026-03-18"}
+
+
+def test_the_company_code_comes_from_the_gateway(monkeypatch):
+    """The corp_code is the disclosure collector's (no CORPCODE.xml download
+    here); a company it does not know is a failure, not 'no statements'."""
+    from src.market.source import stockinfo_source
+    from src.market.source import dart_source
+    monkeypatch.setattr(stockinfo_source, "dart_corp", lambda sid: {"corp_code": "00126380"}
+                        if sid == "KR:005930" else None)
+    asked = []
+    monkeypatch.setattr(dart_source.DartSource, "_fetch_one",
+                        lambda self, corp, year, reprt: asked.append(corp))
+    assert dart_source.DartSource().get_financials("KR:005930", years=0) == []
+    assert set(asked) == {"00126380"}
+    with pytest.raises(dart_source.DartError, match="corp_code"):
+        dart_source.DartSource().get_financials("KR:000000")

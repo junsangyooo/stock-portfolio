@@ -12,9 +12,9 @@ from datetime import datetime, timedelta
 
 from src.core import paths
 from src.core.kst import KST
-from src.market.store import ohlcv_store
-from src.market.source.base import OHLCVBar
+from src.market.source import stockinfo_source
 from src.research.analyze import score
+from tests.fake_gateway import kr_bar
 
 START = datetime(2026, 9, 1, tzinfo=KST)
 
@@ -38,11 +38,10 @@ def _store(sid: str, day: str, *, label="buy", confidence=0.6,
 
 
 def _bars(sid: str, closes: list[float], *, high=None, low=None) -> None:
-    ohlcv_store.write(sid, [
-        OHLCVBar(ts=int((START + timedelta(days=i)).timestamp()),
-                 open=c, high=high[i] if high else c,
-                 low=low[i] if low else c, close=c, volume=1000.0)
-        for i, c in enumerate(closes)])
+    stockinfo_source.client().kr_bars[sid] = [
+        kr_bar((START + timedelta(days=i)).strftime("%Y-%m-%d"), c,
+               high=high[i] if high else c, low=low[i] if low else c)
+        for i, c in enumerate(closes)]
 
 
 # ── direction ───────────────────────────────────────────────────────────────

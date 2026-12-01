@@ -76,7 +76,7 @@ def compute(latest: dict, prior_year: Optional[dict] = None,
 
     latest       — most-recent FinancialRow as dict (L2)
     prior_year   — same-quarter-last-year FinancialRow as dict, for YoY
-    valuation    — latest ValuationPoint as dict (L1), passed through
+    valuation    — latest valuation dict (L1, market/valuation.py), passed through
 
     Returns a flat dict of derived ratios (+ passthrough valuation) with
     None for anything that cannot be computed.

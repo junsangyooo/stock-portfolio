@@ -17,8 +17,8 @@ from typing import Optional
 
 import pandas as pd
 
-from ...core.kst import KST
-from ...market.store import chart_store, ohlcv_store
+from ...market import bars
+from ...market.store import chart_store
 from . import engine, structure
 from .indicators import ALL_INDICATORS
 from .indicators.volume import volume_spike
@@ -57,7 +57,7 @@ def collect_facts(symbol_id: str, now: Optional[datetime] = None,
         cached = _cached_today(symbol_id)
         if cached is not None:
             return cached
-    daily = daily_df if daily_df is not None else ohlcv_store.read(symbol_id)
+    daily = daily_df if daily_df is not None else bars.frame(symbol_id, bars.start_for(bars.HISTORY_DAYS))
 
     timeframes = {}
     for tf in engine.TIMEFRAMES:
@@ -80,16 +80,14 @@ def collect_facts(symbol_id: str, now: Optional[datetime] = None,
 def _cached_today(symbol_id: str) -> Optional[dict]:
     """Stored facts if they are already for the newest closed bar.
 
-    Compares against the last stored bar rather than the calendar date, so a
+    Compares against the newest bar rather than the calendar date, so a
     weekend or a holiday reuses Friday's row instead of recomputing it.
     """
     row = chart_store.read(symbol_id)
     if not row or row.get("engine_version") != ENGINE_VERSION:
         return None
-    last = ohlcv_store.last_ts(symbol_id)
-    if not last:
-        return None
-    if row["date"] != datetime.fromtimestamp(last, tz=KST).strftime("%Y-%m-%d"):
+    last = bars.last(symbol_id, 1)
+    if not last or row["date"] != last[-1]["date"]:
         return None
     return {**_doc(symbol_id, row["date"], row.get("timeframes", {}),
                    row.get("structure", {}), row["engine_version"], row["built_at"]),

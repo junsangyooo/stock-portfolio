@@ -38,8 +38,11 @@ def test_the_toss_keys_never_reach_the_web_process():
     unset = " ".join(v for k, v in unit if k == "UnsetEnvironment").split()
     read = set(re.findall(r"\b(TOSS_[A-Z_]+)\b", _src_text("secrets.get(")))
     toss = {"TOSS_CLIENT_ID", "TOSS_CLIENT_SECRET", "TOSS_ACCOUNT_NO"}
-    for name in read | toss | {"ANTHROPIC_API_KEY", "KRX_ID", "KRX_PW"}:
+    gateway_only = {"KRX_ID", "KRX_PW", "KIS_APP_KEY", "KIS_APP_SECRET", "KIS_ACCOUNT_NO"}
+    for name in read | toss | gateway_only | {"ANTHROPIC_API_KEY"}:
         assert name in unset, name
+    # and this app no longer reads any of the gateway's keys itself
+    assert not re.findall(r"\b(KIS_|KRX_)", _src_text("secrets.get("))
     assert ("EnvironmentFile", "/home/ubuntu/dotclaude/secrets/.env") in unit
 
 

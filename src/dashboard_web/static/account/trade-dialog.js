@@ -43,7 +43,7 @@
     function dateOf() { return st.date || today(); }
     function barDates() {
       if (!st.bars) return null;
-      return st.bars.map(b => stk.barDate(b.ts, region()));
+      return st.bars.map(b => stk.barDate(b.ts));
     }
     // a closed day → the trading day before it (from the daily bars)
     function holidayPrev(date) {

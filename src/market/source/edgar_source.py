@@ -1,9 +1,9 @@
 """SEC EDGAR companyfacts — US financial statements with real history (L2).
 
-yfinance quarterly caps out around 6 quarters; EDGAR's XBRL companyfacts API
-carries the full filing history for free, which is what lets US symbols get
-the same trend metrics (derived_series, YoY, valuation bands) KR gets from
-DART.
+The gateway keeps the EDGAR filing list but not the statements, so this one
+call stays here until it does. The XBRL companyfacts API carries the full
+filing history, which is what lets US symbols get the same trend metrics
+(derived_series, YoY, valuation band) KR gets from DART.
 
 Endpoints (SEC requires a descriptive User-Agent with a contact):
   https://www.sec.gov/files/company_tickers.json          ticker -> CIK
@@ -14,8 +14,8 @@ start/end, so quarter-vs-cumulative is decided per entry by duration —
 ~70-100 days is a quarter-only flow value, ~350-380 days an FY value.
 Balance-sheet items are instantaneous (end only). Fiscal quarters that don't
 align to calendar quarters (AVGO ends Feb/May/Aug/Nov) are labeled by the
-calendar quarter of their period end — same convention the yfinance rows
-already used, so stored series stay comparable.
+calendar quarter of their period end, so stored series stay comparable
+across companies.
 
 Rate limits: SEC allows 10 req/s; we make at most 2 per symbol and cache the
 ticker map for a week.
@@ -30,7 +30,7 @@ from typing import Dict, List, Optional
 
 import requests
 
-from .base import FinancialRow
+from .base import FinancialRow, SourceError
 from ...core.paths import UNIVERSE_DIR, split_symbol
 
 log = logging.getLogger(__name__)
@@ -104,36 +104,24 @@ def _iter_entries(facts: dict, concepts: tuple) -> list[dict]:
 
 
 def get_financials(symbol_id: str, years: int = 6) -> List[FinancialRow]:
-    """Quarter-only rows plus FY rows, newest ~`years` years. Empty list on
-    any failure — the caller falls back to yfinance."""
-    cik = cik_for(symbol_id)
-    if cik is None:
-        log.warning("edgar: no CIK for %s", symbol_id)
-        return []
+    """Quarter-only rows plus FY rows, newest ~`years` years. [] for a symbol
+    SEC has no filer for (a foreign listing, an ETF); a failed request raises
+    SourceError, so a dead source is not read as "no statements"."""
     try:
+        cik = cik_for(symbol_id)
+        if cik is None:
+            log.info("edgar: no CIK for %s", symbol_id)
+            return []
         res = requests.get(_FACTS_URL.format(cik=cik), headers=_UA, timeout=30)
         res.raise_for_status()
         facts = res.json()
     except (requests.RequestException, ValueError) as e:
-        log.warning("edgar %s companyfacts failed: %s", symbol_id, e)
-        return []
+        raise SourceError(f"edgar {symbol_id}: {e}") from e
     return rows_from_facts(facts, years=years)
 
 
-def latest_filed(facts: dict) -> Optional[str]:
-    """Newest `filed` date anywhere in a companyfacts blob — what the symbol's
-    financial rows should be stamped with."""
-    return max((e.get("filed") or "" for concepts in _CONCEPTS.values()
-                for e in _iter_entries(facts, concepts)), default="") or None
-
-
 def rows_from_facts(facts: dict, years: int = 6) -> List[FinancialRow]:
-    """Parse one companyfacts blob into rows.
-
-    Split out of get_financials so the bulk path can feed it members of
-    companyfacts.zip — 7,069 symbols in one download instead of one request
-    each — without a second copy of this mapping.
-    """
+    """Parse one companyfacts blob into rows."""
     today = date.today()
     cutoff = today.replace(year=today.year - years)
     # (period_label, field) -> (filed, value); latest filing wins (restatements)

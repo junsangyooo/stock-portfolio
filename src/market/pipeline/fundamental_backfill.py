@@ -1,28 +1,31 @@
-"""Fundamental backfill — fetch L1 valuation + L2 financials for a symbol.
+"""Statements (L2) for one symbol — the part of the fundamentals the gateway
+does not serve yet.
 
-Routing:
-  KR  valuation  ← derived from DART financials + OHLCV closes (kr_valuation)
-      financials ← DART    (corp_code → finstate_all)
-  US  valuation  ← yfinance.info snapshot (appended per fetch date)
-      financials ← yfinance quarterly statements
+  KR  DART full statements, fetched only when the gateway's disclosure list
+      shows a periodic report (사업 · 반기 · 분기보고서, corrections included)
+      received after the newest one stored — a held company files four times
+      a year, and asking DART for five years of reports every morning spent
+      ~700 calls a day of the key the gateway's collector also uses.
+  US  EDGAR companyfacts, one request per symbol.
 
-Idempotent: stores append/upsert and dedup. Safe to call repeatedly.
+Valuation is not collected: it is read when asked (market/valuation.py).
+Idempotent: the store upserts on period, so a re-fetch overwrites
+(restatements land that way).
 """
 from __future__ import annotations
 
-import logging
 import sys
+from datetime import date, timedelta
 from typing import List
 
-from ..source.yfinance_source import YFinanceSource
-from ..store import valuation_store, financials_store, ohlcv_store
-from .. import kr_valuation, fundamental_metrics
+from .. import fundamental_metrics
+from ..source import stockinfo_source
+from ..store import financials_store
 from ...core.paths import split_symbol
 
-log = logging.getLogger(__name__)
+_PERIODIC = ("사업보고서", "반기보고서", "분기보고서")
 
-_yf = YFinanceSource()
-_dart = None  # lazy: only constructed when a KR symbol needs DART
+_dart = None  # built on the first KR symbol
 
 
 def _dart_source():
@@ -33,31 +36,29 @@ def _dart_source():
     return _dart
 
 
-def valuation(symbol_id: str, n: int = 760) -> int:
-    """Derive a daily valuation series from stored financials + OHLCV closes
-    (run financials first). kr_valuation.build is market-neutral — it only
-    needs rows and closes — so US symbols get the same series once EDGAR has
-    filled their statements. US falls back to the yfinance .info snapshot
-    when no statements are stored (pre-EDGAR symbols)."""
-    market, _ = split_symbol(symbol_id)
-    rows = financials_store.rows_as_dicts(symbol_id)
-    df = ohlcv_store.read(symbol_id, n=n)
-    closes = [(int(r.ts), float(r.close)) for r in df.itertuples(index=False)]
-    if market == "KR":
-        if not rows or not closes:
+def new_periodic_report(symbol_id: str) -> bool:
+    """True when this KR symbol has no statements stored, or the gateway has
+    seen a periodic report received after the newest one stored."""
+    filed = financials_store.latest_filed_at([symbol_id]).get(symbol_id)
+    if not filed:
+        return True
+    after = (date.fromisoformat(filed[:10]) + timedelta(days=1)).isoformat()
+    return any(any(k in (f.get("report_nm") or "") for k in _PERIODIC)
+               for f in stockinfo_source.client().filings(symbol_id, start=after))
+
+
+def financials(symbol_id: str, years: int = 4) -> int:
+    """New periods written (0 when nothing new was filed)."""
+    if split_symbol(symbol_id)[0] == "KR":
+        if not new_periodic_report(symbol_id):
             return 0
-        try:
-            dps_rec = _dart_source().get_dps(symbol_id)
-        except Exception as e:  # noqa: BLE001 — dividend is enrichment, not core
-            log.warning("dps %s failed: %s", symbol_id, e)
-            dps_rec = None
-        pts = kr_valuation.build(rows, closes,
-                                 dps=(dps_rec or {}).get("dps"))
-    elif rows and closes and any(r.get("source") == "edgar" for r in rows):
-        pts = kr_valuation.build(rows, closes)
+        # A DART failure raises (dart_source.DartError) and the job records
+        # the symbol as failed; it must not become "no statements".
+        rows = _dart_source().get_financials(symbol_id, years=years)
     else:
-        pts = _yf.get_valuation(symbol_id)
-    return valuation_store.write(symbol_id, pts)
+        from ..source import edgar_source
+        rows = edgar_source.get_financials(symbol_id, years=max(years, 6))
+    return financials_store.write(symbol_id, rows)
 
 
 def sanity_check(symbol_id: str) -> List[str]:
@@ -81,47 +82,12 @@ def sanity_check(symbol_id: str) -> List[str]:
             for f in fundamental_metrics.anomaly_flags(derived, quality)]
 
 
-def financials(symbol_id: str, years: int = 4) -> int:
-    market, _ = split_symbol(symbol_id)
-    if market == "KR":
-        # A DART failure raises (dart_source.DartError) and the job records
-        # the symbol as failed; it used to become "no statements" here.
-        rows = _dart_source().get_financials(symbol_id, years=years)
-    else:
-        # EDGAR first (full filing history), yfinance as the fallback —
-        # its quarterly frames stop around 6 quarters.
-        try:
-            from ..source import edgar_source
-            rows = edgar_source.get_financials(symbol_id,
-                                               years=max(years, 6))
-        except Exception as e:  # noqa: BLE001 — fall back, but say so
-            log.warning("edgar %s failed, falling back to yfinance: %s",
-                        symbol_id, e)
-            rows = []
-        if not rows:
-            rows = _yf.get_financials(symbol_id, years=years)
-    return financials_store.write(symbol_id, rows)
-
-
-def _is_etf(symbol_id: str) -> bool:
-    """ETFs have no financial statements / per-share valuation — skip them in
-    the fundamental backfill. The etf_job covers them with NAV/AUM snapshots."""
-    try:
-        from ...universe import search as uni_search
-        return bool((uni_search.get(symbol_id) or {}).get("is_etf"))
-    except Exception:  # noqa: BLE001 — fall through to non-etf path
-        return False
-
-
 def fill_one(symbol_id: str, years: int = 4) -> dict:
-    """Backfill both layers. Financials FIRST (KR valuation derives from it).
-    ETFs are skipped here — see src/market/pipeline/etf_job.py instead."""
-    if _is_etf(symbol_id):
-        return {"symbol_id": symbol_id, "valuation_rows": 0,
-                "financials_rows": 0, "skipped": "etf"}
-    f = financials(symbol_id, years=years)
-    v = valuation(symbol_id)
-    out = {"symbol_id": symbol_id, "valuation_rows": v, "financials_rows": f}
+    """Statements for one symbol. ETFs have none (market/etf.py covers them)."""
+    from ...universe import search as uni_search
+    if uni_search.is_etf(symbol_id):
+        return {"symbol_id": symbol_id, "financials_rows": 0, "skipped": "etf"}
+    out = {"symbol_id": symbol_id, "financials_rows": financials(symbol_id, years=years)}
     flags = sanity_check(symbol_id)
     if flags:
         for flag in flags:

@@ -80,7 +80,9 @@ def read(symbol_id: str, n: int = 0) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame(columns=COLS)
     df = pd.DataFrame([tuple(r) for r in rows], columns=COLS)
-    df = df.astype({c: "float64" for c in NUMERIC})   # see ohlcv_store.read
+    # Pin the dtypes: SQLite does not carry them, and an all-NULL column
+    # would come back as `object` and change arithmetic downstream.
+    df = df.astype({c: "float64" for c in NUMERIC})
     df = df.sort_values("period", key=lambda s: s.map(_period_sort_key))
     df = df.reset_index(drop=True)
     if n > 0:

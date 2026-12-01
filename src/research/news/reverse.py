@@ -105,7 +105,6 @@ def _name_entries() -> list[tuple[str, str]]:
         and the latin boundary check already rejects DGIST-style supersets.
     """
     from ...universe import search as uni_search
-    uni_search._ensure_loaded()  # noqa: SLF001 — module-level cache, no public warm
     entries: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -117,12 +116,9 @@ def _name_entries() -> list[tuple[str, str]]:
             seen.add((name, sid))
             entries.append((name, sid))
 
-    for it in uni_search._items:  # noqa: SLF001
-        sid = it.get("symbol_id")
-        if not sid:
-            continue
-        for key in ("name_kr", "name_en"):
-            name = (it.get(key) or "").strip()
+    for sid, *both in uni_search.names():
+        for name in both:
+            name = (name or "").strip()
             if not name:
                 continue
             add(name, sid)

@@ -1,31 +1,10 @@
-"""Round-trip tests for valuation_store + financials_store.
+"""Round-trip tests for financials_store (data/market.db).
 
-Both now live in market.db; the autouse `market_db` fixture in conftest points
-them at a throwaway file, so nothing here touches the real data/ tree.
+The autouse `market_db` fixture in conftest points it at a throwaway file, so
+nothing here touches the real data/ tree.
 """
-from src.market.store import valuation_store, financials_store
-from src.market.source.base import ValuationPoint, FinancialRow
-
-
-def test_valuation_write_dedup_and_latest():
-    sid = "KR:000000"
-    n1 = valuation_store.write(sid, [
-        ValuationPoint(ts=100, per=10.0, pbr=1.0),
-        ValuationPoint(ts=200, per=11.0, pbr=1.1),
-    ])
-    assert n1 == 2
-    # overlapping ts=200 (newer value) + new ts=300
-    n2 = valuation_store.write(sid, [
-        ValuationPoint(ts=200, per=99.0, pbr=9.9),
-        ValuationPoint(ts=300, per=12.0, pbr=1.2),
-    ])
-    assert n2 == 1                      # only ts=300 is new
-    df = valuation_store.read(sid)
-    assert list(df["ts"]) == [100, 200, 300]
-    # newer write wins on collision
-    assert df[df["ts"] == 200]["per"].iloc[0] == 99.0
-    latest = valuation_store.latest(sid)
-    assert latest["ts"] == 300 and latest["per"] == 12.0
+from src.market.store import financials_store
+from src.market.source.base import FinancialRow
 
 
 def test_financials_upsert_and_sort():

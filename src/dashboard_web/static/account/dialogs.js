@@ -272,7 +272,6 @@
         const sid = sym.symbol_id;
         ACC.toast(r.mode === 'existing' ? '보유에 등록했어요' : '관심에 더했어요',
           { action: { label: '보기', onClick: () => ACC.go({ s: sid }) } });
-        if (r.backfill_failed) setTimeout(() => ACC.toast('가격 기록은 다음 갱신 때 받아요'), 400);
         ACC.reload({ quiet: true });
       }
       return r;

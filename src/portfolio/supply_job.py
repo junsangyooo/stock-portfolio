@@ -11,7 +11,6 @@ fork per account, and market.db's nightly jobs quietly cover only what the one
 book they happen to read holds.
 
     python -m src.portfolio.supply_job fundamental
-    python -m src.portfolio.supply_job etf
     python -m src.portfolio.supply_job analysis [--workers 2] [--limit N]
     python -m src.portfolio.supply_job all
 """
@@ -71,7 +70,7 @@ def _run_module(module: str, symbols: list[str], extra: list[str]) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("job", choices=["fundamental", "etf", "analysis", "all"])
+    ap.add_argument("job", choices=["fundamental", "analysis", "all"])
     ap.add_argument("--workers", type=int, default=None)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--force", action="store_true")
@@ -85,11 +84,10 @@ def main() -> int:
     if args.force:
         extra += ["--force"]
 
-    # Market data is deterministic and cheap, so it still covers every held
-    # symbol. Only the model call is narrowed to what changed.
+    # Statements cover every held symbol (the job itself asks DART only on a
+    # new filing). Only the model call is narrowed to what changed.
     jobs = {
         "fundamental": ("src.market.pipeline.fundamental_job", [], held),
-        "etf": ("src.market.pipeline.etf_job", [], held),
         "analysis": ("src.research.analyze.batch_job",
                      extra + ["--effort", LOW_EFFORT],
                      lambda: to_analyze(force=args.force)),

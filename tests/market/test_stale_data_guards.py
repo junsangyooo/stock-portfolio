@@ -19,7 +19,7 @@ import pytest
 
 from src.core.kst import KST
 from src.market.store import quote_store
-from src.market.source.base import Quote
+from src.market.store.quote_store import Quote
 
 
 # ── [1] a quote old enough to be wrong is not a quote ────────────────────

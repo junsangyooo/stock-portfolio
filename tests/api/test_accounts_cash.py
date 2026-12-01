@@ -30,8 +30,8 @@ def client(tmp_path, monkeypatch):
         return {"currency": ccy, "market": sid.split(":")[0]}
     monkeypatch.setattr(accounts.uni_search, "get", fake_get)
 
-    # skip real market backfill (network)
-    monkeypatch.setattr(service.gap_filler, "fill_one", lambda sid: 0)
+    # the new-holding follow-up (gateway tracking, theme tagging) stays out
+    monkeypatch.setattr(service, "after_new_holding", lambda sid: None)
 
     app = FastAPI()
     app.include_router(accounts.router)

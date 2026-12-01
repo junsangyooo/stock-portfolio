@@ -67,26 +67,20 @@ def test_name_preceded_by_hangul_is_rejected():
     assert _count_masked("차세대디바이스 시장", entries) == {}
 
 
-def test_short_latin_name_in_the_korean_field_is_floored_as_latin():
+def test_short_latin_name_in_the_korean_field_is_floored_as_latin(monkeypatch):
     # KR:160550's name_kr is "NEW". Picking the floor by field gave it the
     # 3-char Hangul floor, and it scored on every "NEW" in English prose.
     from src.research.news.reverse import _name_entries
     import src.universe.search as uni
 
-    uni._items = [
-        {"symbol_id": "KR:160550", "name_kr": "NEW", "name_en": None},
-        {"symbol_id": "KR:005930", "name_kr": "삼성전자", "name_en": None},
-    ]
-    uni._loaded_at = float("inf")
-    try:
-        names = [n for n, _ in _name_entries()]
-    finally:
-        uni._items, uni._loaded_at = [], 0.0
+    monkeypatch.setattr(uni, "names", lambda: [("KR:160550", "NEW", None),
+                                               ("KR:005930", "삼성전자", None)])
+    names = [n for n, _ in _name_entries()]
     assert "NEW" not in names
     assert "삼성전자" in names
 
 
-def test_us_names_match_without_legal_suffix_and_by_ticker():
+def test_us_names_match_without_legal_suffix_and_by_ticker(monkeypatch):
     # Cycle #1: universe says "Broadcom Inc" / "NVIDIA Corporation" but prose
     # says "Broadcom" and "AVGO" — literal match found zero US companies.
     from src.research.news.reverse import _name_entries, _strip_en_suffix
@@ -97,15 +91,9 @@ def test_us_names_match_without_legal_suffix_and_by_ticker():
     assert _strip_en_suffix("NVIDIA Corporation") == "NVIDIA"
     assert _strip_en_suffix("Amazon.com Inc") == "Amazon.com"
 
-    uni._items = [
-        {"symbol_id": "US:AVGO", "name_kr": None, "name_en": "Broadcom Inc"},
-        {"symbol_id": "US:F", "name_kr": None, "name_en": "Ford Motor Company"},
-    ]
-    uni._loaded_at = float("inf")
-    try:
-        entries = _name_entries()
-    finally:
-        uni._items, uni._loaded_at = [], 0.0
+    monkeypatch.setattr(uni, "names", lambda: [("US:AVGO", None, "Broadcom Inc"),
+                                               ("US:F", None, "Ford Motor Company")])
+    entries = _name_entries()
     names = {n for n, _ in entries}
     assert {"Broadcom Inc", "Broadcom", "AVGO"} <= names
     assert "F" not in names          # 1-letter ticker stays out

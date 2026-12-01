@@ -2,7 +2,8 @@
 
   - analyze.summary() parses a stored result once per (path, mtime)
   - the page shell (html + theme + fragments) is read once per mtime
-  - one flush for a batch of quotes; one query for an account's sparklines
+  - one flush and one gateway call for a batch of quotes; one bars read per
+    holding for an account's sparklines, none while recording a snapshot
 """
 from __future__ import annotations
 
@@ -16,8 +17,9 @@ from fastapi.testclient import TestClient
 import src.core.paths as paths
 from src.api import market as market_api
 from src.dashboard_web import server
-from src.market.source.base import OHLCVBar, Quote
-from src.market.store import ohlcv_store, quote_store
+from src.market import bars
+from src.market.store import quote_store
+from src.market.store.quote_store import Quote
 from src.portfolio import service
 from src.research import analyze
 from src.research.analyze import read as aread
@@ -126,47 +128,31 @@ def test_set_many_flushes_once(quote_flushes):
     assert len(quote_flushes) == 1
 
 
-def test_quotes_route_stores_a_batch_with_one_flush(quote_flushes, monkeypatch):
-    class Src:
-        def get_quote(self, sid):
-            return Quote(sid, 10.0, 9.0, 1_900_000_000)
-
-    from src.market import quotes
-    monkeypatch.setattr(quotes, "for_symbol", lambda sid: Src())
+def test_quotes_route_stores_a_batch_with_one_flush(quote_flushes, gateway):
+    gateway.quote_rows = {s: {"price": 10.0, "prev_close": 9.0, "ts": 1_900_000_000}
+                          for s in ("KR:1", "KR:2", "US:A")}
     app = FastAPI()
     app.include_router(market_api.router)
     body = TestClient(app).get(
         "/api/market/quotes?symbols=KR:1,KR:2,US:A").json()["quotes"]
     assert len(quote_flushes) == 1
+    assert [c[0] for c in gateway.calls] == ["quotes"]       # one call for the batch
     assert all(not v["stale"] for v in body.values()) and len(body) == 3
 
 
 # ── sparklines ──────────────────────────────────────────────────────────────
 
-def _bars(n, base):
-    return [OHLCVBar(ts=86400 * i, open=1, high=1, low=1, close=base + i,
-                     volume=0) for i in range(n)]
+def test_closes_reads_a_window_not_the_history(gateway):
+    from tests.fake_gateway import kr_bar
+    gateway.kr_bars["KR:A"] = [kr_bar(bars.start_for(5 - d), 100 + d) for d in range(1, 6)]
+    out = bars.closes(["KR:A", "KR:A", "KR:NONE"], 3)
+    assert out == {"KR:A": [103.0, 104.0, 105.0]}
+    starts = {c[2] for c in gateway.calls if c[0] == "kr_daily"}
+    assert len(starts) == 1 and None not in starts          # a bounded window
+    assert len([c for c in gateway.calls if c[1] == "KR:A"]) == 1   # deduped
 
 
-def test_read_closes_is_one_query(monkeypatch):
-    ohlcv_store.write("KR:A", _bars(5, 100))
-    ohlcv_store.write("KR:B", _bars(2, 200))
-    opened = []
-    real = ohlcv_store.connect
-
-    def counting():
-        opened.append(1)
-        return real()
-
-    monkeypatch.setattr(ohlcv_store, "connect", counting)
-    out = ohlcv_store.read_closes(["KR:A", "KR:B", "KR:NONE"], 3)
-    assert len(opened) == 1
-    assert out == {"KR:A": [102.0, 103.0, 104.0], "KR:B": [200.0, 201.0]}
-    assert ohlcv_store.read_closes([], 3) == {}
-
-
-def test_aggregate_draws_sparklines_from_one_read(monkeypatch):
-    sids = ["KR:A", "KR:B"]
+def _account(monkeypatch, sids):
     monkeypatch.setattr(service.account_store, "get",
                         lambda aid: {"account_id": aid, "base_currency": "KRW"})
     monkeypatch.setattr(service.holding_store, "list_by_account",
@@ -177,12 +163,20 @@ def test_aggregate_draws_sparklines_from_one_read(monkeypatch):
                         lambda *a, **k: None)
     monkeypatch.setattr(service.uni_search, "get", lambda sid: {})
     monkeypatch.setattr(service.quote_store, "get", lambda sid, **kw: None)
-    asked = []
-    monkeypatch.setattr(service.ohlcv_store, "read_closes",
-                        lambda ids, n: asked.append(list(ids)) or {"KR:A": [1.0, 2.0]})
-    monkeypatch.setattr(service.ohlcv_store, "read",
-                        lambda *a, **k: pytest.fail("per-holding read"))
 
+
+def test_aggregate_draws_sparklines_from_one_batch(monkeypatch):
+    sids = ["KR:A", "KR:B"]
+    _account(monkeypatch, sids)
+    asked = []
+    monkeypatch.setattr(service.bars, "closes",
+                        lambda ids, n: asked.append(list(ids)) or {"KR:A": [1.0, 2.0]})
     out = service.aggregate("acc")
     assert asked == [sids]
     assert [h["spark"] for h in out["holdings"]] == [[1.0, 2.0], []]
+
+
+def test_a_snapshot_reads_no_sparklines(monkeypatch):
+    _account(monkeypatch, ["KR:A"])
+    monkeypatch.setattr(service.bars, "closes", lambda *a: pytest.fail("sparklines read"))
+    service.aggregate("acc", spark_n=0, snapshot=False, prices={})

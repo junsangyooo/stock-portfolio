@@ -1,8 +1,9 @@
 """The sources dashboard's data: is every source and scheduled job delivering?
 
-Composes the shared layers' own health reads with the two things only this
-app knows — which symbols are held (market facts are checked for those) and
-which jobs it schedules (deploy/portfolio.cron, each with its own log).
+Composes the shared layers' own health reads (market facts, the gateway's
+own status) with the two things only this app knows — which symbols are held
+(market facts are checked for those) and which jobs it schedules
+(deploy/portfolio.cron, each with its own log).
 
 Any account's session can open the dashboard, so nothing here names a
 holding: market facts are counts, and a job summary's lists (stale symbols,
@@ -32,15 +33,13 @@ JOBS = (
     ("news", "news.log", 14, 1, "collect", 3),
     ("backup", "backup.log", 26, 1, None, 1),
     ("fundamental", "fundamental.log", 26, 1, None, 1),
-    ("etf", "etf.log", 26, 1, None, 1),
     ("snapshot", "snapshot.log", 14, 1, None, 1),
     ("screener", "screener.log", 26, 1, None, 1),
-    ("universe", "universe.log", 26, 1, None, 1),
     ("analysis", "analysis.log", 4 * 24, 1, None, 3),   # weekdays only
 )
 # Keys whose non-empty value means something in the run went wrong.
-_BAD = ("failed", "sector_failed", "accounts_failed", "accounts_without_snapshot", "quotes_stale", "ohlcv_errors",
-        "kept_previous", "errors", "error")
+_BAD = ("failed", "sector_failed", "accounts_failed", "accounts_without_snapshot", "quotes_stale",
+        "closes_missing", "errors", "error")
 
 
 def _summaries(text: str) -> list:
@@ -154,24 +153,14 @@ def job(name: str, log: str, late_h: float, keep: int,
             "age_h": None, "summaries": []}
 
 
-def _file_age_h(p) -> Optional[float]:
-    try:
-        return round((time.time() - os.path.getmtime(p)) / 3600, 1)
-    except OSError:
-        return None
-
-
 def report() -> dict:
     held = holding_store.all_symbol_ids()
-    uni = universe.stats()
     return {
         "asof": kst.now().isoformat(),
         "news": news.source_health(),
         "pipeline": news.pipeline_health(),
         "market": {"held": len(held), **market_health.symbols(held),
-                   "screener": market_health.screener()},
-        "universe": {"total": uni["total"], "by_region": uni["by_region"],
-                     "kr_age_h": _file_age_h(paths.UNIVERSE_DIR / "kr.json"),
-                     "us_age_h": _file_age_h(paths.UNIVERSE_DIR / "us.json")},
+                   "screener": market_health.factor_table()},
+        "gateway": {**market_health.gateway_state(), "kr_symbols": universe.stats()["total"]},
         "jobs": [job(*j) for j in JOBS],
     }

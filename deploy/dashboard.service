@@ -19,12 +19,10 @@ EnvironmentFile=/home/ubuntu/dotclaude/secrets/.env
 #                      billing (ops notes §7). src/core/llm.py pops it from
 #                      every subprocess env, which is what actually held the
 #                      line; this is the second layer, now real.
-#   KRX_ID / KRX_PW    pykrx logs into KRX at import time whenever these are
-#                      set, so the web process held a session and renewed it
-#                      hourly — one login per restart, 114 in the log. Bulk
-#                      KRX queries are a cron's job and the server only reads
-#                      the parquet cache they leave behind (§8); a second
-#                      session competes with the screener's for one account.
+#   KRX_* / KIS_*      the exchange account, its API key and the broker keys.
+#                      Only the stock-information gateway uses them (one
+#                      session per account, one token a day); this app reads
+#                      the gateway and never needs them.
 #
 #   TOSS_CLIENT_ID / TOSS_CLIENT_SECRET / TOSS_ACCOUNT_NO
 #                      the live Toss account's keys (2026-10-13). Nothing in
@@ -40,13 +38,13 @@ EnvironmentFile=/home/ubuntu/dotclaude/secrets/.env
 # (InaccessiblePaths=; EnvironmentFile= above is read by systemd before the
 # service starts, so the environment it loads is unchanged). With both, a
 # name unset here is out of reach for the web process, on purpose or not.
-# The names it does read through core.secrets (DISCORD_WEBHOOK_URL, KIS_*,
+# The names it does read through core.secrets (DISCORD_WEBHOOK_URL,
 # DART_API_KEY) still come from the environment.
 #
 # The quant engine's folder (/home/ubuntu/quant-dashboard: its ledger, PIN
 # secret and Toss token cache) is hidden as well: this process has no reason
 # to read another app's files.
-UnsetEnvironment=ANTHROPIC_API_KEY KRX_ID KRX_PW TOSS_CLIENT_ID TOSS_CLIENT_SECRET TOSS_ACCOUNT_NO
+UnsetEnvironment=ANTHROPIC_API_KEY KRX_ID KRX_PW KRX_OPENAPI_PERSONAL_AUTH_KEY KIS_APP_KEY KIS_APP_SECRET KIS_ACCOUNT_NO KIS_ACCOUNT_PRODUCT_CODE KIS_CUSTOMER_ID KIS_IS_REAL TOSS_CLIENT_ID TOSS_CLIENT_SECRET TOSS_ACCOUNT_NO
 InaccessiblePaths=-/home/ubuntu/dotclaude/secrets -/home/ubuntu/.claude/secrets -/home/ubuntu/quant-dashboard
 ExecStart=/home/ubuntu/stock-portfolio/.venv/bin/python -m src.dashboard_web.server --port 8888 --host 127.0.0.1
 Restart=on-failure

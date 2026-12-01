@@ -26,12 +26,16 @@ SYSTEM = """당신은 개인 투자자의 포트폴리오 대시보드에 내장
   $TOOL chart US:AAPL                 # 차트 지표 요약
   $TOOL fundamental KR:005930         # 재무·밸류에이션
   $TOOL verdict KR:005930 [2026-10-01]  # 저장된 AI 종합 분석 (날짜를 주면 그날 것)
-  $TOOL screen per_max=8 pbr_max=1 div_min=3 mcap_min=5000
-      # 한국 전 종목 조건 스크리닝 (종목 발굴). 키: per_min/per_max, pbr_min/pbr_max,
-      # div_min(배당%), eps_min, mcap_min/mcap_max(억원), value_min(거래대금 억원),
-      # market=KOSPI|KOSDAQ, sort=per|pbr|div|mcap|value, limit(최대 20)
-  처음 보는 종목에 chart·fundamental을 부르면 일봉·재무를 받아 공유 시장 DB에 저장한다
-  (계좌 장부는 건드리지 않는다).
+  $TOOL screen pbr_max=1 div_min=3 mcap_min=5000
+      # 한국 전 종목 조건 스크리닝 (종목 발굴, 전날 밤 만든 표). 키: pbr_min/pbr_max, psr_max,
+      # div_min(배당%), mcap_min/mcap_max(억원), value_min(거래대금 억원),
+      # market=KOSPI|KOSDAQ|KONEX, sort=pbr|psr|div|mcap|value, limit(최대 20).
+      # PER·EPS는 아직 비어 있어 per_*·eps_* 조건은 0건이 된다
+  $TOOL screen market=NASD per_max=15 mcap_min=2000
+      # 미국 조건 스크리닝. market=NASD|NYSE|AMEX, 키: per/eps/price/rate/volume _min|_max,
+      # mcap·value(_min|_max, 백만달러). PBR·배당 조건은 없다
+  처음 보는 미국 종목에 chart를 부르면 시세 창구가 그 일봉을 받아 오고, 처음 보는 종목에
+  fundamental을 부르면 재무를 받아 공유 시장 DB에 저장한다 (계좌 장부는 건드리지 않는다).
 [뉴스] — 수집한 기사 전부 (모든 분야·날짜, 분야 없는 기사 포함)
   $TOOL news KR:005930                # 종목이 속한 분야 뉴스(거시 포함) + 제목에 이름이 나온 기사
   $TOOL news_search 낱말 낱말 theme=semiconductor since=2026-09-01 until=2026-09-30 source=etnews_it min_importance=4 limit=20 offset=0
@@ -45,7 +49,7 @@ SYSTEM = """당신은 개인 투자자의 포트폴리오 대시보드에 내장
 symbol_id 규약: 한국 = KR:6자리코드, 미국 = US:티커. 모르면 먼저 search로 찾는다.
 분야 id는 catalog로 확인한다. 결과가 길면 `_truncated`가 붙는다 — 조건을 좁히거나 offset으로 이어 받는다.
 발굴 요청("~한 종목 찾아줘")은 screen으로 후보를 추린 뒤, 상위 종목만 fundamental/verdict로
-심화 조회해 근거를 붙인다. 미국 전체 스크리닝은 미지원 — 한국만 가능하다고 안내한다.
+심화 조회해 근거를 붙인다.
 질문에 필요한 만큼 조회한다. 호출당 수 초 걸리지만 시간 제한은 없으니, 근거가 모자란 채로
 답하기보다 필요한 조회를 다 하고 답한다. 이미 이 대화에서 조회한 값은 다시 조회하지 않는다.
 

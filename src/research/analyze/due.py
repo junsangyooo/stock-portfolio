@@ -87,9 +87,9 @@ def _level_hit(levels: dict, was: Optional[float], close: float) -> Optional[str
 
 
 def _closes(ids: list[str]) -> dict:
-    from ...market.store import ohlcv_store
+    from ...market import bars
     try:
-        return ohlcv_store.read_closes(ids, 1)
+        return bars.closes(ids, 1)
     except Exception:  # noqa: BLE001 — a missing price is not a reason to skip
         return {}
 

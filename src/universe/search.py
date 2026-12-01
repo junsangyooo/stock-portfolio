@@ -1,64 +1,128 @@
-"""In-memory universe search.
+"""The symbol master, read from the gateway.
 
-Loads data/universe/{kr,us}.json once per process (and every ~6h to pick up
-nightly refreshes). All searches hit memory — no external API call.
+KR: every stock, ETF and ETN the gateway has ever had a quote for, held in
+memory and re-read every few hours (one read of the gateway's files). Lookups
+see all of them — a suspended stock, or an ETF whose evening row came late,
+is still the same symbol — while search and the news name matcher see only
+those quoted in the last month, so a long-delisted company is not offered.
+The sector is the exchange's industry index (KOSPI), or the standard
+industrial classification where a KOSDAQ company has none.
+
+US: looked up per symbol in the gateway's US master (the broker's listing
+file, refreshed daily), so a new listing is findable the day it appears.
 
 API:
   search(q, region=None, limit=20) → list[item]
   get(symbol_id) → item | None
+  is_etf(symbol_id) → bool
   currency_of(symbol_id, meta=None) → 'KRW' | 'USD' | …
+  names() → [(symbol_id, name_kr, name_en)] for the news name matcher
+
+An item is {symbol_id, market, code, name_kr, name_en, sector, currency, is_etf}.
 """
 from __future__ import annotations
 
 import json
 import logging
 import time
+from datetime import date, timedelta
 from threading import Lock
 from typing import List, Optional
 
-from ..core.paths import UNIVERSE_DIR
+from ..core import paths
+from ..market import sector
+from ..market.source import stockinfo_source
 
 log = logging.getLogger(__name__)
 
 _CACHE_TTL_S = 6 * 3600
+_RETRY_S = 60                  # after a failed read, before the next try
+_RECENT_DAYS = 31              # "still listed" for search and the news matcher
+_US_MARKET = {"NAS": "NASDAQ", "NYS": "NYSE", "AMS": "AMEX"}
 
 _lock = Lock()
-_items: List[dict] = []
-_by_id: dict[str, dict] = {}
+_kr: List[dict] = []           # recently quoted, for search and names
+_kr_by_id: dict[str, dict] = {}
+_us: dict[str, tuple[float, Optional[dict]]] = {}
+_us_names: tuple[float, list] = (0.0, [])   # (file mtime, rows)
 _loaded_at: float = 0.0
+_tried_at: float = 0.0
 
 
-def _is_stale() -> bool:
-    return (time.time() - _loaded_at) > _CACHE_TTL_S
+def _kr_item(r: dict, sector_label: Optional[str]) -> dict:
+    return {"symbol_id": f"KR:{r['code']}",
+            "market": stockinfo_source.KR_MARKET.get(r.get("market") or "", r.get("market")),
+            "code": r["code"], "name_kr": r.get("name"), "name_en": None,
+            "sector": sector_label, "currency": "KRW", "is_etf": r.get("kind") == "etf"}
 
 
-def _load_locked() -> None:
-    """Caller must hold _lock."""
-    global _items, _by_id, _loaded_at
-    items: List[dict] = []
-    for fname in ("kr.json", "us.json"):
-        p = UNIVERSE_DIR / fname
-        if not p.exists():
-            continue
-        try:
-            payload = json.loads(p.read_text())
-            items.extend(payload.get("items", []))
-        except (json.JSONDecodeError, OSError) as e:
-            log.error("universe %s unreadable, searching without it: %s", fname, e)
-    _items = items
-    _by_id = {it["symbol_id"]: it for it in items}
+def _us_item(r: dict) -> dict:
+    return {"symbol_id": f"US:{r['symbol']}", "market": _US_MARKET.get(r.get("exchange") or "", r.get("exchange")),
+            "code": r["symbol"], "name_kr": None, "name_en": r.get("name"),
+            "sector": None, "currency": (r.get("currency") or "USD").upper(),
+            "is_etf": r.get("kind") == "etf"}
+
+
+def _load_kr_locked() -> None:
+    global _kr, _kr_by_id, _loaded_at, _tried_at
+    _tried_at = time.time()
+    try:
+        secs = stockinfo_source.client().kr_securities()
+        labels = sector.kr_labels()
+    except Exception as e:  # noqa: BLE001 — keep the last good list
+        log.error("universe: gateway read failed, keeping the previous list: %s", e)
+        return
+    if not secs:
+        log.error("universe: the gateway listed no KR symbols, keeping the previous list")
+        return
+    # A code can carry more than one row (a kind changed); the newest quote wins.
+    newest: dict[str, dict] = {}
+    for r in secs:
+        if r["code"] not in newest or (r.get("last_date") or "") > (newest[r["code"]].get("last_date") or ""):
+            newest[r["code"]] = r
+    latest = max((r.get("last_date") or "") for r in newest.values())
+    floor = (date.fromisoformat(latest) - timedelta(days=_RECENT_DAYS)).isoformat() if latest else ""
+    _kr_by_id = {f"KR:{c}": _kr_item(r, labels.get(c)) for c, r in newest.items()}
+    _kr = [_kr_by_id[f"KR:{c}"] for c, r in newest.items() if (r.get("last_date") or "") >= floor]
     _loaded_at = time.time()
 
 
 def _ensure_loaded() -> None:
     with _lock:
-        if not _items or _is_stale():
-            _load_locked()
+        stale = not _kr_by_id or time.time() - _loaded_at > _CACHE_TTL_S
+        if stale and time.time() - _tried_at > _RETRY_S:
+            _load_kr_locked()
+
+
+def _us_get(code: str) -> Optional[dict]:
+    with _lock:
+        hit = _us.get(code)
+    if hit and time.time() - hit[0] < _CACHE_TTL_S:
+        return hit[1]
+    try:
+        rec = stockinfo_source.client().us_security(code)
+    except Exception as e:  # noqa: BLE001 — unknown, not absent: do not cache
+        log.warning("universe: US lookup %s failed: %s", code, e)
+        return None
+    item = _us_item(rec) if rec else None
+    with _lock:
+        _us[code] = (time.time(), item)
+    return item
 
 
 def get(symbol_id: str) -> Optional[dict]:
-    _ensure_loaded()
-    return _by_id.get(symbol_id)
+    market, _, code = (symbol_id or "").partition(":")
+    if market == "KR":
+        _ensure_loaded()
+        return _kr_by_id.get(symbol_id)
+    if market == "US" and code:
+        return _us_get(code)
+    return None
+
+
+def is_etf(symbol_id: str) -> bool:
+    """The one ETF check: routes a symbol to ETF facts instead of statements."""
+    return bool((get(symbol_id) or {}).get("is_etf"))
 
 
 def currency_of(symbol_id: str, meta: Optional[dict] = None) -> str:
@@ -74,50 +138,67 @@ def currency_of(symbol_id: str, meta: Optional[dict] = None) -> str:
     return "USD" if symbol_id.split(":", 1)[0].upper() == "US" else "KRW"
 
 
-def search(q: str, region: Optional[str] = None, limit: int = 20) -> List[dict]:
-    """Substring match (case-insensitive) on code | name_kr | name_en.
+def _search_kr(q: str, limit: int) -> List[dict]:
+    """Case-insensitive substring match on code | name, exact code first,
+    then prefix, then anywhere."""
+    _ensure_loaded()
+    ql = q.lower()
+    exact, prefix, contains = [], [], []
+    for it in _kr:
+        code, name = it["code"].lower(), (it["name_kr"] or "").lower()
+        if code == ql:
+            exact.append(it)
+        elif code.startswith(ql) or name.startswith(ql):
+            prefix.append(it)
+        elif ql in code or ql in name:
+            contains.append(it)
+    return (exact + prefix + contains)[:limit]
 
-    region ∈ {'KR', 'US'} restricts to that side. None = both.
-    Prioritization: exact code > prefix > substring.
-    """
+
+def search(q: str, region: Optional[str] = None, limit: int = 20) -> List[dict]:
+    """KR and/or US matches. region ∈ {'KR', 'US'} restricts to that side;
+    None = KR first, then US."""
     q = (q or "").strip()
     if not q:
         return []
+    region = region.upper() if region else None
+    out: List[dict] = []
+    if region in (None, "KR"):
+        out += _search_kr(q, limit)
+    if region in (None, "US") and len(out) < limit:
+        try:
+            out += [_us_item(r) for r in stockinfo_source.client().us_search(q, limit - len(out))]
+        except Exception as e:  # noqa: BLE001 — KR results still answer
+            log.warning("universe: US search failed: %s", e)
+    return out[:limit]
+
+
+def _us_listing() -> list:
+    """The last US listing this app built (data/universe/us.json, 2026-11-30),
+    read once per file version."""
+    global _us_names
+    path = paths.UNIVERSE_DIR / "us.json"
+    try:
+        mtime = path.stat().st_mtime
+        if mtime != _us_names[0]:
+            items = json.loads(path.read_text(encoding="utf-8")).get("items", [])
+            _us_names = (mtime, [(it["symbol_id"], None, it.get("name_en"))
+                                 for it in items if it.get("symbol_id")])
+    except (OSError, json.JSONDecodeError):
+        return []
+    return _us_names[1]
+
+
+def names() -> List[tuple]:
+    """(symbol_id, name_kr, name_en) for every symbol the news matcher looks
+    for. KR comes from the gateway. US comes from the last US listing this app
+    built: the gateway has no call that lists every US symbol yet, and its
+    names are upper-case, which prose never is. Replace this half when the
+    gateway lists US symbols."""
     _ensure_loaded()
-
-    q_lower = q.lower()
-    region_filter = region.upper() if region else None
-
-    exact: List[dict] = []
-    prefix: List[dict] = []
-    contains: List[dict] = []
-    seen: set[str] = set()
-
-    for it in _items:
-        sid = it["symbol_id"]
-        if region_filter and not sid.startswith(region_filter + ":"):
-            continue
-        if sid in seen:
-            continue
-        code = (it.get("code") or "").lower()
-        nk = (it.get("name_kr") or "").lower()
-        ne = (it.get("name_en") or "").lower()
-
-        if code == q_lower:
-            exact.append(it); seen.add(sid); continue
-        if code.startswith(q_lower) or nk.startswith(q_lower) or ne.startswith(q_lower):
-            prefix.append(it); seen.add(sid); continue
-        if q_lower in code or q_lower in nk or q_lower in ne:
-            contains.append(it); seen.add(sid); continue
-
-    return (exact + prefix + contains)[:limit]
+    return [(it["symbol_id"], it["name_kr"], None) for it in _kr] + _us_listing()
 
 
 def stats() -> dict:
     _ensure_loaded()
-    by_region: dict[str, int] = {}
-    for it in _items:
-        r = it["symbol_id"].split(":", 1)[0]
-        by_region[r] = by_region.get(r, 0) + 1
-    return {"total": len(_items), "by_region": by_region,
-            "loaded_at": _loaded_at}
+    return {"total": len(_kr), "by_region": {"KR": len(_kr)}, "loaded_at": _loaded_at}

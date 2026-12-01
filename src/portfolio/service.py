@@ -3,21 +3,24 @@
 Combines holdings + live quotes (market store) + cash balances + universe
 meta into the rendered portfolio shape consumed by the dashboard frontend,
 writes the day's asset snapshot, and runs the follow-up work a newly held
-symbol needs (its bars, its themes).
+symbol needs (the gateway's tracking, its themes).
 
-Snapshots: the scheduled closes (snapshot_job, 06:20 and 16:35 KST) write the
-day's row and overwrite it (`record_snapshot`); a page view writes one only
-when the day has none yet (`aggregate`). A currency with a priceless holding
-is never written either way.
+Snapshots: the scheduled closes (snapshot_job, after each market's close is
+on file) write the day's row from closing prices and overwrite it
+(`record_snapshot`); a page view writes one from live quotes only when the
+day has none yet (`aggregate`). A currency with a priceless holding is never
+written either way.
 """
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 from ..core import kst
-from ..market import quotes
-from ..market.pipeline import gap_filler
-from ..market.store import ohlcv_store, quote_store
+from ..core.paths import split_symbol
+from ..market import bars, quotes
+from ..market.store import quote_store
+from ..market.store.quote_store import Quote
 from ..research.news.mapping import ensure_theme_mapping
 from ..universe import search as uni_search
 from .store import account_store, balance_store, holding_store, snapshot_store
@@ -37,9 +40,12 @@ def _whole(totals: dict) -> dict:
     return {c: t for c, t in totals.items() if not t["n_missing"]}
 
 
-def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True) -> dict:
+def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True,
+              prices: Optional[dict] = None) -> dict:
     """Build the rich portfolio shape for one account. With `snapshot`, a
-    currency that has no row for today yet gets one (write_if_absent)."""
+    currency that has no row for today yet gets one (write_if_absent).
+    `prices` ({symbol_id: Quote}) replaces the quote cache — the closing
+    prices a scheduled snapshot values the book at."""
     acc = account_store.get(account_id)
     if acc is None:
         return {"account_id": account_id, "exists": False,
@@ -49,18 +55,20 @@ def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True) -> d
     out_holdings: list[dict] = []
     totals: dict[str, dict] = {}
 
-    # sparklines (last 30 daily closes), one query for the whole account —
-    # best-effort
-    try:
-        sparks = ohlcv_store.read_closes([h["symbol_id"] for h in rows], spark_n)
-    except Exception:
-        sparks = {}
+    # sparklines (last 30 daily closes) — best-effort
+    sparks: dict = {}
+    if spark_n > 0:
+        try:
+            sparks = bars.closes([h["symbol_id"] for h in rows], spark_n)
+        except Exception as e:  # noqa: BLE001 — a page without sparklines still renders
+            log.warning("sparklines failed: %s", e)
 
     for h in rows:
         sid = h["symbol_id"]
         meta = uni_search.get(sid) or {}
         ccy = uni_search.currency_of(sid, meta)
-        q = quote_store.get(sid, max_age_s=quote_store.STALE_S)
+        q = (prices.get(sid) if prices is not None
+             else quote_store.get(sid, max_age_s=quote_store.STALE_S))
         price = q.price if q else None
         prev = q.prev_close if q else None
         qty = h.get("qty")
@@ -125,26 +133,53 @@ def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True) -> d
     }
 
 
-def record_snapshot(account_id: str) -> dict:
+def record_snapshot(account_id: str, prices: dict) -> dict:
     """The scheduled close: write today's rows for every fully priced
-    currency, replacing what a view or an earlier close wrote. Raises on a
-    write failure — the job counts it. {"written": [ccy], "missing": [ccy]}"""
-    agg = aggregate(account_id, spark_n=0, snapshot=False)
+    currency at `prices` (closing_prices), replacing what a view or an
+    earlier close wrote. Raises on a write failure — the job counts it.
+    {"written": [ccy], "missing": [ccy]}"""
+    agg = aggregate(account_id, spark_n=0, snapshot=False, prices=prices)
     totals = agg.get("totals") or {}
     whole = _whole(totals)
     snapshot_store.write(kst.today(), account_id, whole)
     return {"written": sorted(whole), "missing": sorted(set(totals) - set(whole))}
 
 
-def fill_new_bars(symbol_id: str) -> tuple[int, bool]:
-    """(bars added, failed) for a symbol just added to a book. The holding is
-    the person's record; a price source being down must not lose it — the
-    bars come with the next refresh or snapshot instead."""
+def closing_prices(symbol_ids) -> tuple[dict, dict]:
+    """({symbol_id: Quote}, {symbol_id: why}) — each symbol's close on its
+    market's latest finished session, from the gateway's daily bars.
+
+    A closing record is valued at the close, not at the live quote: after
+    15:30 the broker's KR price follows the after-hours sessions. A symbol
+    whose newest bar is not that session's is left out and named — writing
+    the previous close under today's date would draw a flat day."""
+    from ..market import calendar
+    sessions = {m: calendar.state(m)["last_session"] for m in ("KR", "US")}
+    prices, missing = {}, {}
+    for sid in symbol_ids:
+        want = sessions.get(split_symbol(sid)[0])
+        try:
+            got = bars.last(sid, 2)
+        except Exception as e:  # noqa: BLE001 — one symbol is not the batch
+            missing[sid] = str(e)[:80]
+            continue
+        if not got or got[-1]["date"] != want:
+            missing[sid] = f"no {want} bar (newest {got[-1]['date'] if got else 'none'})"
+            continue
+        close = float(got[-1]["close"])
+        prev = float(got[-2]["close"]) if len(got) > 1 else close
+        prices[sid] = Quote(symbol_id=sid, price=close, prev_close=prev, ts=bars.ts_of(want))
+    return prices, missing
+
+
+def track_new(symbol_id: str) -> None:
+    """Register a newly held US symbol with the gateway, which fetches its
+    history now and updates it after every close from then on (KR symbols are
+    always there). Off the request path: it can wait up to 15 s."""
     try:
-        return gap_filler.fill_one(symbol_id), False
-    except Exception as e:  # noqa: BLE001 — SourceError and kin
-        log.warning("backfill %s on add failed: %s", symbol_id, e)
-        return 0, True
+        bars.track(symbol_id)
+    except Exception as e:  # noqa: BLE001 — the next holding or chat asks again
+        log.warning("gateway tracking of %s failed: %s", symbol_id, e)
 
 
 def map_new_themes(symbol_id: str) -> None:
@@ -156,21 +191,19 @@ def map_new_themes(symbol_id: str) -> None:
 
 def after_new_holding(symbol_id: str) -> None:
     """Everything a freshly opened position needs, for a background task:
-    its bars, then its themes. Never raises."""
-    fill_new_bars(symbol_id)
+    the gateway's tracking, then its themes. Never raises."""
+    track_new(symbol_id)
     map_new_themes(symbol_id)
 
 
 def refresh_held() -> dict:
-    """Gap-fill bars and warm quotes for every symbol any account holds — the
-    ↻ button. Market data is per-symbol, so it covers the whole book, not the
-    visible account, and returns nothing account-specific."""
+    """Fresh quotes for every symbol any account holds — the ↻ button. Market
+    data is per-symbol, so it covers the whole book, not the visible account,
+    and returns nothing account-specific."""
     sids = sorted(holding_store.all_symbol_ids())
-    filled = gap_filler.fill_many(sids)
-    fresh = sum(1 for q in quotes.warm(sids, max_age_s=10).values() if q is not None)
+    got = quotes.warm(sids, max_age_s=10)
     # Counts, not the per-symbol map: any account's session can press ↻, and
     # the map named every account's holdings.
-    return {"ok": True, "symbols": len(sids),
-            "bars_added": sum(n for n in filled.values() if n > 0),
-            "failed": sum(1 for n in filled.values() if n < 0),
-            "quotes_fresh": fresh}
+    fresh = sum(1 for q in got.values() if q is not None)
+    return {"ok": True, "symbols": len(sids), "quotes_fresh": fresh,
+            "failed": len(sids) - fresh}

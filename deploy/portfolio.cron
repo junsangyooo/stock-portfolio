@@ -10,28 +10,28 @@
 # Times are UTC (KST − 9h). `%` must be written `\%` in a crontab line.
 # Each job first writes `@run <start time>` to its log: the sources page reads the run time
 # from it (a rotated log's mtime is the rotation time, not the run's).
-# Jobs that read KRX/DART/KIS source the secrets file; ANTHROPIC_API_KEY is emptied so a model
-# call can only bill the subscription (ops notes §7).
+# Market data comes from the stock-information gateway (src/market/source/stockinfo_source.py); nothing here
+# logs into KRX or the broker. Jobs that call DART, a model or Discord source the secrets
+# file; ANTHROPIC_API_KEY is emptied so a model call can only bill the subscription (ops notes §7).
 
 # ── data collection ────────────────────────────────────────────────────────────
 # news cycle ×2 (06:00 / 17:00 KST): collect → enrich → daily (→ Sunday roll-ups)
 0 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/news.log && .venv/bin/python -m src.research.news.cycle_job >> data/logs/news.log 2>&1
 0 8 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/news.log && .venv/bin/python -m src.research.news.cycle_job >> data/logs/news.log 2>&1
-# fundamentals / ETF facts for held symbols (06:10 / 06:15 KST)
+# statements for held symbols (06:10 KST): DART only when the gateway lists a new report, EDGAR, US sector tags
 10 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/fundamental.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job fundamental >> data/logs/fundamental.log 2>&1
-15 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/etf.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job etf >> data/logs/etf.log 2>&1
-# closing snapshots: US close (06:20 KST) and KR close (16:35 KST) — gap-fill + quotes + snapshot
-20 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
-35 7 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
-# KRX screener cache with the day's close (16:40 KST), logged in
-40 7 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/screener.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.market.source.krx_screener >> data/logs/screener.log 2>&1
-# symbol master (07:30 KST); KOSPI/KOSDAQ need the KRX login
-30 22 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/universe.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && .venv/bin/python -m src.universe.refresh_job >> data/logs/universe.log 2>&1
+# closing snapshots, once the gateway has the close on file: US (07:00 KST) and KR (19:00 KST; the exchange's
+# same-day rows land at 18:30, and a late or empty answer is asked again an hour later — 20:00 writes the day again)
+0 22 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
+0 10 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
+0 11 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
+# whole-market KR factor table from the gateway (19:10 KST, ~3 min) — the chat screen and peer percentiles
+10 10 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/screener.log && .venv/bin/python -m src.market.screener >> data/logs/screener.log 2>&1
 
 # ── analysis ───────────────────────────────────────────────────────────────────
-# held symbols that changed, KST Mon–Fri 18:00 — after the KR close, the screener and the
-# second news cycle, so the next morning reads a same-day result (analyze.due_among, ≤20/day)
-0 9 * * 1-5 cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/analysis.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job analysis --workers 2 >> data/logs/analysis.log 2>&1
+# held symbols that changed, KST Mon–Fri 19:30 — after the KR close is on file, the factor table
+# and the second news cycle, so the next morning reads a same-day result (analyze.due_among, ≤20/day)
+30 10 * * 1-5 cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/analysis.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job analysis --workers 2 >> data/logs/analysis.log 2>&1
 
 # ── housekeeping ───────────────────────────────────────────────────────────────
 # DB backup (06:05 KST): portfolio + news weekday rotation, market.db single copy (src/core/backup.py)

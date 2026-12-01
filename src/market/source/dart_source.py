@@ -1,14 +1,19 @@
-"""DART (OpenDART) adapter — KR financial statements (L2).
+"""DART (OpenDART) — full KR financial statements (L2) for the symbols this
+app keeps statements for.
 
-Standalone (not a Source subclass): DART has no OHLCV/quote, only statements.
-The fundamental pipeline calls this directly for KR symbols.
+The gateway's disclosure collector carries only the headline accounts
+(revenue, operating income, assets, liabilities, equity — no net income, EPS,
+cash flows, current items or gross profit), and the quality metrics need all
+of them (Piotroski F, Altman Z, Sloan, QoE). So this one call stays here until
+the collector carries the full statement. The company code comes from the
+collector's table (market/source/stockinfo_source.py), and the fundamental job asks only
+when the collector has seen a new periodic report.
 
 Pipeline:
-  1. resolve KR 6-digit stock code → DART 8-digit corp_code (cached once)
-  2. fnlttSinglAcntAll(corp_code, year, reprt_code, fs_div='CFS'), called
-     directly: status 013 is "no such report", any other non-000 status is a
-     failure and raises (OpenDartReader turned both into an empty frame and a
-     print, so a bad key or the daily limit read as "no statements")
+  1. KR 6-digit stock code → DART 8-digit corp_code (the gateway's table)
+  2. fnlttSinglAcntAll(corp_code, year, reprt_code, fs_div='CFS'): status 013
+     is "no such report", any other non-000 status is a failure and raises
+     (a bad key or the daily limit must not read as "no statements")
   3. map accounts → standardized FinancialRow fields: the IFRS account_id
      first, the Korean name second; the receipt number dates the filing
 
@@ -29,22 +34,19 @@ Interim-report column semantics (verified against 2025-2026 filings of
   - BS: point-in-time, no conversion.
 
 API key: env DART_API_KEY (or DART_PERSONAL_API_KEY); falls back to parsing
-~/.claude/secrets/.env for local CLI runs (systemd injects it on Oracle).
+~/.claude/secrets/.env for local CLI runs (cron sources it on Oracle).
 """
 from __future__ import annotations
 
-import json
-import logging
 from datetime import date
 from typing import Dict, Iterable, List, Optional
 
 import requests
 
 from .base import FinancialRow
+from . import stockinfo_source
 from ...core import secrets
-from ...core.paths import DART_CORP_CODES, split_symbol
-
-log = logging.getLogger(__name__)
+from ...core.paths import split_symbol
 
 # reprt_code → (period suffix, ordered list for "latest N")
 REPRT = {"11013": "Q1", "11012": "Q2", "11014": "Q3", "11011": "FY"}
@@ -111,9 +113,8 @@ def _parse_amount(raw) -> Optional[float]:
 
 
 def match_accounts(entries: Iterable) -> Dict[str, float]:
-    """Run _ACCOUNT_RULES over one statement's rows (dict-likes carrying
-    sj_div / account_nm / thstrm_amount) → {field: amount}. Shared by the
-    per-symbol finstate_all parse and the bulk fnlttMultiAcnt backfill."""
+    """Run _ACCOUNT_RULES over one statement's rows (dicts carrying
+    sj_div / account_id / account_nm / thstrm_amount) → {field: amount}."""
     entries = list(entries)
     fields: Dict[str, float] = {}
     for r in entries:                       # exact ids first
@@ -130,7 +131,7 @@ def match_accounts(entries: Iterable) -> Dict[str, float]:
         for sj_set, field, subs in _ACCOUNT_RULES:
             if field in fields or sj not in sj_set:
                 continue
-            # '자본과부채총계' holds '부채총계' — the bulk path has no account_id
+            # '자본과부채총계' holds '부채총계' — a row may come without account_id
             if any(sub in name for sub in subs) and "자본과부채" not in name:
                 fields[field] = amount
     return fields
@@ -171,109 +172,28 @@ def derive_quarter_cf(rows: List[FinancialRow]) -> None:
                         else None)
 
 
-def _pick_common_dps(records) -> Optional[float]:
-    """Common-stock cash DPS from alotMatter rows (se/stock_knd/thstrm dicts).
-    '주당 현금배당금' + stock_knd '보통주…' (uncommitted '-' → None)."""
-    for r in records or []:
-        se = str(r.get("se") or "")
-        knd = str(r.get("stock_knd") or "")
-        if "주당 현금배당금" in se and knd.startswith("보통주"):
-            return _parse_amount(r.get("thstrm"))
-    return None
-
-
 class DartSource:
-    name = "dart"
-
-    def __init__(self) -> None:
-        self._dart = None
-        self._corp_map: Optional[Dict[str, str]] = None
-
-    # ── lazy client ────────────────────────────────────────────────
-    def _client(self):
-        if self._dart is None:
-            # OpenDartReader==0.2.2 (requirements.lock.txt): the package
-            # import itself is the client class. The lowercase
-            # `opendartreader` module this used to try first does not exist
-            # in that release: the "legacy fallback" was the only path taken.
-            import OpenDartReader  # type: ignore
-            key = _api_key()
-            if not key:
-                raise RuntimeError("DART API key not found (env or ~/.claude/secrets/.env)")
-            self._dart = OpenDartReader(key)
-        return self._dart
-
-    # ── corp_code resolution ───────────────────────────────────────
-    def _load_corp_map(self) -> Dict[str, str]:
-        if self._corp_map is not None:
-            return self._corp_map
-        if DART_CORP_CODES.exists():
-            try:
-                self._corp_map = json.loads(DART_CORP_CODES.read_text())
-                return self._corp_map
-            except Exception:
-                pass
-        self._corp_map = self._build_corp_map()
-        return self._corp_map
-
-    def _build_corp_map(self) -> Dict[str, str]:
-        """Download CORPCODE.xml via OpenDartReader and cache stock→corp map."""
-        df = self._client().corp_codes
-        mapping: Dict[str, str] = {}
-        for _, row in df.iterrows():
-            stock = str(row.get("stock_code") or "").strip()
-            corp = str(row.get("corp_code") or "").strip()
-            if stock and stock not in ("", "nan") and corp:
-                mapping[stock.zfill(6)] = corp
-        DART_CORP_CODES.parent.mkdir(parents=True, exist_ok=True)
-        DART_CORP_CODES.write_text(json.dumps(mapping, ensure_ascii=False))
-        self._corp_map = mapping
-        return mapping
-
-    def corp_code(self, code: str) -> Optional[str]:
-        return self._load_corp_map().get(code.zfill(6))
+    @staticmethod
+    def corp_code(symbol_id: str) -> Optional[str]:
+        return (stockinfo_source.dart_corp(symbol_id) or {}).get("corp_code")
 
     # ── financials ─────────────────────────────────────────────────
     def get_financials(self, symbol_id: str, years: int = 4) -> List[FinancialRow]:
-        """Fetch up to `years` of annual + quarterly statements for a KR symbol.
-
-        OpenDartReader.finstate_all() resolves a 6-digit stock code → corp_code
-        internally (and caches), so we pass the code directly."""
-        market, code = split_symbol(symbol_id)
-        if market != "KR":
+        """Up to `years` of annual + quarterly statements for a KR symbol."""
+        if split_symbol(symbol_id)[0] != "KR":
             return []
+        corp = self.corp_code(symbol_id)
+        if not corp:
+            raise DartError(f"no DART corp_code for {symbol_id}")
         this_year = date.today().year
         rows: List[FinancialRow] = []
         for year in range(this_year, this_year - years - 1, -1):
             for reprt in REPRT_ORDER:
-                row = self._fetch_one(code, year, reprt)
+                row = self._fetch_one(corp, year, reprt)
                 if row is not None:
                     rows.append(row)
         derive_quarter_cf(rows)   # interim CF is filed cumulatively
         return rows
-
-    def get_dps(self, symbol_id: str) -> Optional[Dict]:
-        """Latest common-stock cash DPS from the annual dividend disclosure
-        (alotMatter, via OpenDartReader.report(code, '배당', year)). Tries the
-        last 3 completed fiscal years; returns {'dps': float, 'year': int}
-        or None."""
-        market, code = split_symbol(symbol_id)
-        if market != "KR":
-            return None
-        last_fy = date.today().year - 1
-        for year in range(last_fy, last_fy - 3, -1):
-            try:
-                df = self._client().report(code, "배당", year,
-                                           reprt_code="11011")
-            except Exception as e:  # noqa: BLE001 — dividend is enrichment; say so
-                log.warning("DART dividend %s %s failed: %s", symbol_id, year, e)
-                df = None
-            if df is None or len(df) == 0:
-                continue
-            dps = _pick_common_dps(r for _, r in df.iterrows())
-            if dps is not None:
-                return {"dps": dps, "year": year}
-        return None
 
     def _finstate(self, corp: str, year: int, reprt: str,
                   fs_div: str) -> Optional[List[dict]]:
@@ -292,16 +212,13 @@ class DartSource:
             return None
         raise DartError(f"DART {status}: {j.get('message')}")
 
-    def _fetch_one(self, code: str, year: int,
+    def _fetch_one(self, corp: str, year: int,
                    reprt: str) -> Optional[FinancialRow]:
         """Try consolidated (CFS) first; fall back to separate (OFS).
 
         Companies with no subsidiaries file ONLY 개별재무제표 (OFS) — for them
         CFS returns empty, so without this fallback they yield no financials.
         """
-        corp = self.corp_code(code)
-        if not corp:
-            raise DartError(f"no DART corp_code for {code}")
         for fs in ("CFS", "OFS"):
             rows = self._finstate(corp, year, reprt, fs)
             if rows:

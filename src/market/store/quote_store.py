@@ -2,17 +2,25 @@
 
 In-memory dict, persisted to data/market/quote/last.json on every write so
 the dashboard has something to render before the poller's first cycle after
-restart.
+restart. Filled by market/quotes.py from the gateway.
 """
 from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from threading import Lock
 from typing import Dict, Iterable, Optional
 
 from ...core.paths import QUOTE_DIR, ensure_dirs
-from ..source.base import Quote
+
+
+@dataclass
+class Quote:
+    symbol_id: str
+    price: float
+    prev_close: float
+    ts: int               # unix seconds the price was taken
 
 _FILE = QUOTE_DIR / "last.json"
 

@@ -423,8 +423,8 @@ const RESEARCH_NOTE = '논문은 뉴스보다 앞서 나오는 자료라 중요�
 const REVIEW_NOTE = '빼도 될지 검토: 최근 30일 글이 20건 이상인데 중요한 글이 7% 이하이고, '
   + '같은 분야를 주로 다루는 소스가 3곳 이상일 때 한 곳에 붙어요. 자동으로 빠지지는 않아요.';
 const JOB_KO = {
-  news: '뉴스 수집·정리', backup: 'DB 백업', fundamental: '재무', etf: 'ETF',
-  snapshot: '종가 기록', screener: 'KRX 스크리너', universe: '종목 목록', analysis: '종합 분석',
+  news: '뉴스 수집·정리', backup: 'DB 백업', fundamental: '재무',
+  snapshot: '종가 기록', screener: '국내 조건검색 표', analysis: '종합 분석',
 };
 const JOB_STATUS = { problem: '오류', late: '늦음', none: '기록 없음' };
 const FACTS = [['bars', '일봉'], ['quotes', '시세'], ['valuation', '밸류에이션'],
@@ -648,15 +648,17 @@ function marketIssues(d) {
   }
   const sc = m.screener || {};
   if (sc.date == null || sc.age_days > 4) {
-    out.push({ name: 'KRX 스크리너', st: sc.date == null ? 'problem' : 'late', icon: 'triangle-alert',
+    out.push({ name: '국내 조건검색 표', st: sc.date == null ? 'problem' : 'late', icon: 'triangle-alert',
       label: sc.date == null ? '없음' : '늦음',
       sit: sc.date == null ? '자료가 없어요' : sc.age_days + '일 전 자료예요', why: '', todo: '작업 기록 확인' });
   }
-  const u = d.universe, age = Math.max(u.kr_age_h || 0, u.us_age_h || 0);
-  if (!u.total || age > 26) {
-    out.push({ name: '종목 목록', st: !u.total ? 'problem' : 'late', icon: 'triangle-alert',
-      label: !u.total ? '없음' : '늦음',
-      sit: !u.total ? '목록이 비어 있어요' : Math.round(age) + '시간 전 목록이에요', why: '', todo: '작업 기록 확인' });
+  const g = d.gateway || {};
+  if (!g.up || (g.problems || []).length || !g.kr_symbols) {
+    out.push({ name: '공용 자료 창구', st: !g.up || !g.kr_symbols ? 'problem' : 'late', icon: 'triangle-alert',
+      label: !g.up ? '꺼짐' : !g.kr_symbols ? '목록 없음' : '손볼 것',
+      sit: !g.up ? '창구 주소가 답하지 않아요 · 쌓인 자료만 읽혀요'
+        : !g.kr_symbols ? '국내 종목 목록을 읽지 못했어요' : (g.problems || []).join(' · '),
+      why: '', todo: '서버에서 python3 -m stockinfo status' });
   }
   return out;
 }

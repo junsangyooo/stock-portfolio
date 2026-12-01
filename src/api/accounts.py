@@ -259,14 +259,13 @@ def add_holding(account_id: str, body: HoldingUpsert,
         # POST /holdings writes what it is sent; the add dialog would overwrite
         # a held row's quantity with an empty one. Editing goes through 보유 정정.
         raise HTTPException(409, "이미 목록에 있는 종목이에요")
-    backfill_bars, backfill_failed = service.fill_new_bars(body.symbol_id)
     holding_store.upsert(
         account_id, body.symbol_id,
         avg_cost=body.avg_cost, qty=body.qty, note=body.note, name=body.name,
     )
-    background.add_task(service.map_new_themes, body.symbol_id)
-    return {"ok": True, "backfill_bars": backfill_bars,
-            "backfill_failed": backfill_failed}
+    # the gateway's tracking (a new US symbol's history) and the themes
+    background.add_task(service.after_new_holding, body.symbol_id)
+    return {"ok": True}
 
 
 @router.delete("/{account_id}/holdings/{symbol_id:path}")
@@ -322,7 +321,7 @@ def record_trade(account_id: str, body: TradeBody,
     except ValueError as e:
         raise HTTPException(400, str(e))
     if side == "buy" and out["holding"]["qty"] == body.qty:
-        # a freshly opened position: its bars and themes, off the request path
+        # a freshly opened position: its tracking and themes, off the request path
         background.add_task(service.after_new_holding, symbol_id)
     out["ok"] = True
     return out

@@ -60,14 +60,14 @@ def _capture(monkeypatch, mod):
 
 def test_market_data_still_covers_every_held_symbol(monkeypatch, seen_due):
     """Only the model call is narrowed. Swapping these lists would quietly
-    stop collecting bars for symbols the book still holds."""
+    stop collecting statements for symbols the book still holds."""
     monkeypatch.setattr(pjobs, "all_symbol_ids", lambda: ["KR:CHANGED", "KR:QUIET"])
     calls = _capture(monkeypatch, pjobs)
     monkeypatch.setattr(sys, "argv", ["jobs", "all"])
     pjobs.main()
     by = {m: s for m, s, e in calls}
     assert by["src.market.pipeline.fundamental_job"] == ["KR:CHANGED", "KR:QUIET"]
-    assert by["src.market.pipeline.etf_job"] == by["src.market.pipeline.fundamental_job"]
+    assert set(by) == {"src.market.pipeline.fundamental_job", "src.research.analyze.batch_job"}
     assert by["src.research.analyze.batch_job"] == ["KR:CHANGED"]   # what the selector kept
 
 

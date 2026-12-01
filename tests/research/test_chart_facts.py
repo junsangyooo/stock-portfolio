@@ -69,3 +69,18 @@ class TestCollectFacts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_stored_row_is_reused_on_the_same_bar(gateway):
+    """The facts for a closed bar cannot change: a second analysis the same
+    day reads the stored row (the date compared is the bar's own date)."""
+    from tests.fake_gateway import kr_bar
+    from src.market import bars
+    gateway.kr_bars["KR:005930"] = [kr_bar(bars.start_for(400 - i), 100.0 + i % 7)
+                                    for i in range(400)]
+    first = facts.collect_facts("KR:005930")
+    assert first.get("_stored") and first["asof"] == bars.start_for(1)
+    again = facts.collect_facts("KR:005930")
+    assert again.get("_cached") and again["asof"] == first["asof"]
+    gateway.kr_bars["KR:005930"].append(kr_bar(bars.start_for(0), 120.0))
+    assert not facts.collect_facts("KR:005930").get("_cached")       # a new bar is new facts

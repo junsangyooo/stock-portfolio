@@ -283,7 +283,7 @@ process.stdout.write(JSON.stringify([
   k.josa('한국', '로'), k.josa('KR:000000', '은/는'),
   k.zonedEpoch('2026-10-13', 15, 30, 'Asia/Seoul'), k.zonedEpoch('2026-07-15', 16, 0, 'America/New_York'),
   k.zonedEpoch('2026-12-15', 16, 0, 'America/New_York'),
-  k.barDate(1791817200, 'KR'), k.split('US:BRK.B'), k.addMonths('2026-10-15', -3),
+  k.barDate(1791849600), k.split('US:BRK.B'), k.addMonths('2026-10-15', -3),
 ]));
 """
 

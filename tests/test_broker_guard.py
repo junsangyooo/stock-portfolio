@@ -1,14 +1,12 @@
-"""The conftest guard: no test may reach a live broker API, Discord or claude CLI."""
+"""The conftest guard: no test may reach a live API, the gateway, Discord or claude CLI."""
 import socket
 
 import pytest
 
 from src.core import notify
-from src.market.source import kis_source
 from src.core.llm import ClaudeCliBackend
-
-_CREDS = {"app_key": "k", "app_secret": "s", "cano": "00000000", "prdt": "01",
-          "real": True, "base": kis_source.REAL_URL}
+from src.market.source import stockinfo_source
+from tests.fake_gateway import FakeGateway
 
 
 @pytest.fixture(autouse=True)
@@ -23,22 +21,17 @@ def _no_socket(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", _refuse)
 
 
-def test_broker_http_is_blocked(monkeypatch):
-    monkeypatch.setattr(kis_source, "creds", lambda: dict(_CREDS))
-    monkeypatch.setattr(kis_source, "token", lambda force=False: "tok")
+def test_outside_http_is_blocked(monkeypatch):
+    """DART answers with the live key on a laptop."""
+    from src.market.source import dart_source
+    monkeypatch.setattr(dart_source, "_api_key", lambda: "k")
     with pytest.raises(RuntimeError, match="test reached the live broker: GET"):
-        kis_source.call("/x", "TR")
+        dart_source.DartSource()._finstate("00126380", 2025, "11011", "CFS")
 
 
-def test_token_issue_is_blocked(monkeypatch):
-    monkeypatch.setattr(kis_source, "creds", lambda: dict(_CREDS))
-    with pytest.raises(RuntimeError, match="test reached the live broker: POST"):
-        kis_source.token(force=True)
-    assert not kis_source._TOKEN_PATH.exists()
-
-
-def test_the_token_cache_is_a_throwaway_file(tmp_path):
-    assert kis_source._TOKEN_PATH == tmp_path / ".kis_token.json"
+def test_the_gateway_is_a_fake():
+    """The real client reads the server's files and calls its address."""
+    assert isinstance(stockinfo_source.client(), FakeGateway)
 
 
 def test_discord_is_unplugged(monkeypatch):

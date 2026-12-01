@@ -1,7 +1,7 @@
-"""/api/universe — local symbol master lookup.
+"""/api/universe — symbol master lookup (the gateway's, see universe/search.py).
 
-Read-only: the master itself is rebuilt by the nightly `src.universe.refresh_job`
-cron, and the in-memory cache re-reads it on its own TTL.
+Read-only: the KR list is held in memory and re-read from the gateway on its
+own TTL; a US symbol is looked up in the gateway's US master.
 """
 from __future__ import annotations
 
@@ -22,5 +22,5 @@ def search(q: str = "", region: Optional[str] = None, limit: int = 20) -> dict:
 
 @router.get("/stats")
 def stats() -> dict:
-    """Cache health (counts + load time) — the ops check in ops notes §8."""
+    """KR list health (count + load time) — the ops check in ops notes §8."""
     return uni_search.stats()
