@@ -39,6 +39,9 @@ _CACHE_TTL_S = 6 * 3600
 _RETRY_S = 60                  # after a failed read, before the next try
 _RECENT_DAYS = 31              # "still listed" for search and the news matcher
 _US_MARKET = {"NAS": "NASDAQ", "NYS": "NYSE", "AMS": "AMEX"}
+# Search order among equally good matches: stocks before funds, KOSPI first —
+# "하이닉스" means SK하이닉스 before the ETFs named after it.
+_KR_ORDER = {"KOSPI": 0, "KOSDAQ": 1, "KONEX": 2, "ETF": 3, "ETN": 4}
 
 _lock = Lock()
 _kr: List[dict] = []           # recently quoted, for search and names
@@ -83,7 +86,8 @@ def _load_kr_locked() -> None:
     latest = max((r.get("last_date") or "") for r in newest.values())
     floor = (date.fromisoformat(latest) - timedelta(days=_RECENT_DAYS)).isoformat() if latest else ""
     _kr_by_id = {f"KR:{c}": _kr_item(r, labels.get(c)) for c, r in newest.items()}
-    _kr = [_kr_by_id[f"KR:{c}"] for c, r in newest.items() if (r.get("last_date") or "") >= floor]
+    _kr = sorted((_kr_by_id[f"KR:{c}"] for c, r in newest.items() if (r.get("last_date") or "") >= floor),
+                 key=lambda it: (_KR_ORDER.get(it["market"], 9), it["code"]))
     _loaded_at = time.time()
 
 

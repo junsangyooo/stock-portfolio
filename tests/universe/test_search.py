@@ -37,7 +37,7 @@ def test_kr_items_carry_market_names_sector_and_etf_flag(gateway):
     assert uni.get("KR:000002")["name_kr"] == "삼성거래정지"
     assert uni.get("KR:000001")["name_kr"] == "삼성상장폐지"
     # …but search and the news matcher offer only what traded this month
-    assert [i["code"] for i in uni.search("삼성", region="KR")] == ["005930", "005935", "000002"]
+    assert [i["code"] for i in uni.search("삼성", region="KR")] == ["000002", "005930", "005935"]
     assert "KR:000001" not in {s for s, *_ in uni.names()}
     assert uni.stats()["total"] == 5
 
@@ -98,3 +98,12 @@ def test_the_us_listing_is_read_once(gateway, monkeypatch):
     monkeypatch.setattr(type(paths.UNIVERSE_DIR), "read_text",
                         lambda self, **k: (_ for _ in ()).throw(AssertionError("read again")))
     assert ("US:AVGO", None, "Broadcom Inc") in uni.names()
+
+
+def test_stocks_come_before_the_funds_named_after_them(gateway):
+    gateway.securities = [
+        {"kind": "etf", "code": "0162Z0", "name": "KODEX SK하이닉스커버드콜", "market": "ETF", "last_date": "2026-11-30"},
+        {"kind": "stock", "code": "000660", "name": "SK하이닉스", "market": "STK", "last_date": "2026-11-30"},
+        {"kind": "stock", "code": "900001", "name": "코스닥하이닉스", "market": "KSQ", "last_date": "2026-11-30"},
+    ]
+    assert [i["code"] for i in uni.search("하이닉스")] == ["000660", "900001", "0162Z0"]
