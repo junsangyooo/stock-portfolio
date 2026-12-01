@@ -95,9 +95,9 @@ def _closes(ids: list[str]) -> dict:
 
 
 def _filings(ids: list[str]) -> dict:
-    from ...market.store import financials_store
+    from ...market import statements
     try:
-        return financials_store.latest_filed_at(ids)
+        return statements.filed_at(ids)
     except Exception:  # noqa: BLE001
         return {}
 

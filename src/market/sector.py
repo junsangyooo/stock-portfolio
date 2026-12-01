@@ -1,10 +1,11 @@
 """A symbol's sector, for peer groups, the account page's grouping and the
 analysis (fundamental_rules.md §E reads it for sector-relative norms).
 
-KR comes from the gateway: the exchange's industry index (KOSPI) and the
-standard industrial classification, refreshed weekly. US comes from the yahoo
-tags the nightly fundamental job stores (store/sector_store.py), because the
-gateway has no US sector yet.
+All from the gateway. KR: the exchange's industry index (KOSPI), or the
+standard industrial classification where a company has none, refreshed
+weekly. US: the broker's industry (Korean, one level — NVDA '반도체 및
+반도체장비'), which the gateway is filling in for every listed symbol (the
+registered ones first, then weekly); an ETF has none.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ from typing import Optional
 
 from ..core.paths import split_symbol
 from .source import stockinfo_source
-from .store import sector_store
 
 
 def label(rec: Optional[dict]) -> Optional[str]:
@@ -28,8 +28,8 @@ def read(symbol_id: str) -> dict:
     if split_symbol(symbol_id)[0] == "KR":
         rec = stockinfo_source.client().kr_sector(symbol_id)
         return {"sector": label(rec), "industry": (rec or {}).get("industry") or None}
-    rec = sector_store.read(symbol_id) or {}
-    return {"sector": rec.get("sector"), "industry": rec.get("industry")}
+    industry = (stockinfo_source.client().us_security(symbol_id) or {}).get("industry") or None
+    return {"sector": industry, "industry": industry}
 
 
 def kr_labels() -> dict:

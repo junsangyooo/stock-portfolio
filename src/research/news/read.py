@@ -329,8 +329,9 @@ def important_titles(days: int, min_importance: int) -> list[tuple]:
 
 def titles_naming(names: list[str], days: int) -> list[dict]:
     """Articles inside the window whose title contains any of `names`,
-    newest first — reverse.mention_items' candidates."""
-    hit = " OR ".join("instr(title, ?) > 0" for _ in names)
+    ignoring ASCII case (a superset: reverse.mention_items, whose candidates
+    these are, decides what counts), newest first."""
+    hit = " OR ".join("instr(lower(title), lower(?)) > 0" for _ in names)
     with connect() as c:
         return [dict(r) for r in c.execute(
             "SELECT signal_id, title, url, source_id, collected_on, importance "

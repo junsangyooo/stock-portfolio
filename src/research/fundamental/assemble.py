@@ -1,9 +1,9 @@
 """Fundamental facts — per-symbol 재무 assembly, no LLM.
 
-Reads the symbol's statements (collected by the 06:10 KST job — see
-src/market/pipeline/fundamental_job.py) and its valuation, sector and ETF
-facts (read from the gateway, or for US valuation computed on read — see
-market/valuation.py), and shapes them for two readers:
+Reads the symbol's statements (market/statements.py: KR as the 06:10 KST
+job collected them from DART, US from the gateway) and its valuation, sector
+and ETF facts (read from the gateway, or for US valuation computed on read —
+see market/valuation.py), and shapes them for two readers:
 
   assemble_inputs      — enriched L1/L2/L3 snapshot + trend series + quality
                          metrics (QoE/Sloan/Altman Z/Piotroski F) + valuation
@@ -24,8 +24,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from ...market.store import financials_store
-from ...market import etf, fundamental_metrics, peer, sector, valuation as market_valuation
+from ...market import etf, fundamental_metrics, peer, sector, statements, valuation as market_valuation
 
 log = logging.getLogger(__name__)
 
@@ -33,10 +32,10 @@ log = logging.getLogger(__name__)
 def _valuation_band(hist: Optional[list], valuation: dict) -> dict:
     """The symbol's own PER/PBR band position (value axis).
 
-    Percentile of the latest PER/PBR within its own trailing history — answers
-    "cheap vs my own past?". US only for now: KR valuation is the gateway's,
-    one day per call, and a series is not served yet (the peer percentile
-    covers KR instead). Honest by construction."""
+    Percentile of the latest PER/PBR within its own trailing history (three
+    years) — answers "cheap vs my own past?". `window_n` says how many days
+    the history holds: the exchange's KR series of a held symbol starts on
+    2026-08-13 (market/valuation.py)."""
     if not hist:
         return {"available": False}
 
@@ -78,9 +77,9 @@ def assemble_etf_inputs(symbol_id: str) -> dict:
 def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
     """Gather the enriched L1/L2/L3 snapshot.
 
-    Does NOT fetch statements from DART/EDGAR — collection is the daily job's;
-    this reads only what is stored. Valuation and sector are read from the
-    gateway. `rows` passes the statement rows a caller already read.
+    Does NOT fetch statements from DART — collection is the daily job's;
+    this reads only what is stored or served. Valuation and sector are read
+    from the gateway. `rows` passes the statement rows a caller already read.
 
     Enriched so the dictionary's trend / F-Score / band / sector entries have
     numbers to point at:
@@ -88,13 +87,14 @@ def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
       - quality        : QoE, Sloan accrual, Altman Z, partial Piotroski F
       - valuation_band : PER/PBR percentile vs the symbol's own history
       - sector         : sector/industry tag (for §E correction) — KR the
-                         exchange's index / standard classification, US yahoo's
+                         exchange's index / standard classification, US the
+                         broker's industry
     """
-    hist = market_valuation.history(symbol_id)      # US: one read serves both
-    latest_v = hist[-1] if hist else market_valuation.latest(symbol_id)
-    valuation = {k: v for k, v in latest_v.items() if k != "date"}
     if rows is None:
-        rows = financials_store.rows_as_dicts(symbol_id)
+        rows = statements.rows(symbol_id)
+    hist = market_valuation.history(symbol_id, rows)   # one read serves both
+    latest_v = market_valuation.latest(symbol_id, hist)
+    valuation = {k: v for k, v in latest_v.items() if k != "date"}
     latest = rows[-1] if rows else {}
     prior = fundamental_metrics.find_prior_year(rows, latest.get("period", "")) if latest else None
     derived = fundamental_metrics.compute(latest, prior_year=prior, valuation=valuation)
@@ -112,6 +112,7 @@ def assemble_inputs(symbol_id: str, rows: Optional[list] = None) -> dict:
     tag = sector.read(symbol_id)
     return {
         "valuation": valuation,
+        "valuation_date": latest_v.get("date"),   # the close it is computed at
         "financials_latest": latest,
         "latest_period": latest.get("period"),
         "n_periods": len(rows),
@@ -143,7 +144,7 @@ def assemble_display(symbol_id: str, name: Optional[str] = None,
         # ETFs have no statements
         return {**head, "financials_series": [], **assemble_etf_inputs(symbol_id)}
     # One read serves both: the table is the newest `n_periods_table` rows.
-    rows = financials_store.rows_as_dicts(symbol_id)
+    rows = statements.rows(symbol_id)
     series = rows[-n_periods_table:] if n_periods_table > 0 else rows
     return {**head, "financials_series": series, **assemble_inputs(symbol_id, rows)}
 

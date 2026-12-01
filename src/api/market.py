@@ -1,17 +1,19 @@
 """/api/market — bars + quotes (universal, account-independent)."""
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, HTTPException
 
 from ..market import bars, quotes, resample
-from ..market.source import yahoo_source
-from ..market.source.base import SourceError
+from ..market.source import stockinfo_source
 
 router = APIRouter(prefix="/api/market", tags=["market"])
 
-_INTRADAY = {"1m": ("5d", "1m"), "5m": ("60d", "5m"),
-             "15m": ("60d", "15m"), "30m": ("60d", "30m"),
-             "60m": ("60d", "60m")}
+_INTRADAY = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}   # minutes a bar spans
+_SESSION_MIN = 390             # a regular session, KR 09:00–15:30 and US 09:30–16:00
+_INTRADAY_MAX_DAYS = 5         # the gateway keeps five days of minute bars
 # calendar days one bar of each period spans, with room for holidays
 _SPAN_DAYS = {"day": 1.6, "week": 7, "month": 31, "year": 366}
 _MAX_DAYS = 40 * 366           # the gateway's KR history starts in 2006
@@ -34,26 +36,34 @@ def refresh_all() -> dict:
     return service.refresh_held()
 
 
+def _intraday(symbol_id: str, minutes: int, n: int) -> list[dict]:
+    """The newest `n` minute bars (all five days when n ≤ 0), regular session
+    only, each stamped at its start as epoch seconds."""
+    days = _INTRADAY_MAX_DAYS if n <= 0 else min(_INTRADAY_MAX_DAYS, -(-n * minutes // _SESSION_MIN) + 1)
+    got = stockinfo_source.client().intraday(symbol_id, days=days, interval=minutes)
+    if got.get("error"):
+        # also when some bars came: a day that failed, or yesterday's cache in
+        # place of today, would draw as a quiet session
+        raise HTTPException(502, f"시세 소스 실패: {got['error'][:200]}")
+    rows = got.get("bars") or []
+    tz = ZoneInfo(got["tz"]) if rows else None       # the exchange's own clock
+    out = [{"ts": int(datetime.fromisoformat(f"{b['date']}T{b['time']}").replace(tzinfo=tz).timestamp()),
+            "open": b["open"], "high": b["high"], "low": b["low"], "close": b["close"],
+            "volume": b.get("volume") or 0}
+           for b in rows]
+    return out[-n:] if n > 0 else out
+
+
 @router.get("/ohlcv/{market}/{code}")
 def get_ohlcv(market: str, code: str, period: str = "day", n: int = 240) -> dict:
-    """period = 1m|5m|15m|30m|60m|day|week|month|year. Daily bars come from
-    the gateway with today's KR bar while the session runs; intraday bars from
-    yahoo (the gateway has no minute bars yet)."""
+    """period = 1m|5m|15m|30m|60m|day|week|month|year, all from the gateway:
+    daily bars with today's KR bar while the session runs, minute bars from
+    the broker through it (the last five days)."""
     symbol_id = f"{market.upper()}:{code}"
 
     if period in _INTRADAY:
-        period_back, interval = _INTRADAY[period]
-        try:
-            got = yahoo_source.intraday(symbol_id, interval=interval, period=period_back)
-        except SourceError as e:
-            raise HTTPException(502, f"시세 소스 실패: {e}") from e
-        got = got[-n:] if n > 0 else got
-        return {
-            "symbol_id": symbol_id, "period": period, "n": len(got),
-            "bars": [{"ts": b.ts, "open": b.open, "high": b.high,
-                      "low": b.low, "close": b.close, "volume": b.volume}
-                     for b in got],
-        }
+        got = _intraday(symbol_id, _INTRADAY[period], n)
+        return {"symbol_id": symbol_id, "period": period, "n": len(got), "bars": got}
     if period not in _SPAN_DAYS:
         raise HTTPException(400, f"period must be one of {[*_INTRADAY, *_SPAN_DAYS]}")
 

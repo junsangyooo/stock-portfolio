@@ -17,9 +17,9 @@ from typing import Iterable
 
 from ..core import kst
 from ..universe import search as uni_search
-from . import bars, etf, screener, sector, valuation
+from . import bars, etf, screener, sector, statements, valuation
 from .source import stockinfo_source
-from .store import financials_store, quote_store
+from .store import quote_store
 
 BAR_LATE_DAYS = 4
 QUOTE_LATE_S = BAR_LATE_DAYS * 86400
@@ -56,11 +56,12 @@ def symbols(symbol_ids: Iterable[str]) -> dict:
 
     etfs = {s: etf.facts(s) for s in ids if uni_search.is_etf(s)}
     stocks = [s for s in ids if s not in etfs]   # ETFs have no statements
-    filed = financials_store.latest_filed_at(stocks)
+    filed = statements.filed_at(stocks)
     return {
         "bars": _count([bar_age(s) for s in ids], BAR_LATE_DAYS),
         "quotes": _count([quote_age(s) for s in ids], QUOTE_LATE_S),
-        "valuation": _count([0 if valuation.latest(s) else None for s in stocks], 0),
+        "valuation": _count([_days_since(valuation.latest(s).get("date"), today) for s in stocks],
+                            BAR_LATE_DAYS),
         "filings": {"n": len(stocks), "with_filed_at": len(filed),
                     "newest": max(filed.values()) if filed else None},
         "sector": _count([0 if sector.read(s)["sector"] else None for s in stocks], 0),

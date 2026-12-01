@@ -4,40 +4,11 @@ from __future__ import annotations
 import pytest
 
 from src.market import quotes
-from src.market.source import edgar_source, yahoo_source
-from src.market.source.base import SourceError
 from src.market.store import quote_store
 
 
 def _boom(*a, **k):
     raise ConnectionError("rate limited")
-
-
-def test_yahoo_failures_raise(monkeypatch):
-    class T:
-        def __init__(self, *a):
-            pass
-
-        def history(self, **k):
-            raise ConnectionError("rate limited")
-        info = property(lambda self: _boom())
-    monkeypatch.setattr(yahoo_source.yf, "Ticker", T)
-    with pytest.raises(SourceError):
-        yahoo_source.intraday("US:AAPL")
-    with pytest.raises(SourceError):
-        yahoo_source.sector("US:AAPL")
-
-
-def test_a_failed_edgar_request_raises_and_no_filer_is_empty(monkeypatch):
-    monkeypatch.setattr(edgar_source, "cik_for", lambda sid: None)
-    assert edgar_source.get_financials("US:ZZZZ") == []
-    monkeypatch.setattr(edgar_source, "cik_for", lambda sid: 320193)
-
-    def down(*a, **k):
-        raise edgar_source.requests.ConnectionError("SEC down")
-    monkeypatch.setattr(edgar_source.requests, "get", down)
-    with pytest.raises(SourceError, match="SEC down"):
-        edgar_source.get_financials("US:AAPL")
 
 
 def test_a_dead_gateway_names_every_symbol_and_keeps_the_cache(monkeypatch, gateway):
@@ -117,31 +88,12 @@ def test_arxiv_html_error_page_is_a_failure(monkeypatch):
         arxiv.fetch_arxiv("cat:cs.AI", "arxiv_ai")
 
 
-def test_a_failed_sector_fetch_keeps_the_stored_tag_and_is_named(monkeypatch):
-    """It used to come back as {sector: None} and the job wrote that over the
-    stored tag — a dead source read as a symbol without a sector."""
+def test_the_statements_job_asks_dart_for_kr_only(monkeypatch, gateway):
+    """US statements and every sector are the gateway's: the job collects KR
+    statements and nothing else."""
     from src.market.pipeline import fundamental_backfill, fundamental_job
-    from src.market.store import sector_store
-    sector_store.write("US:AAA", "Technology", "Semiconductors")
-    monkeypatch.setattr(sector_store, "is_fresh", lambda sid, max_age_days=30: False)
-    monkeypatch.setattr(fundamental_backfill, "fill_one",
-                        lambda sid, years=4: {"symbol_id": sid})
-
-    class Down:
-        def Ticker(self, t):
-            raise ConnectionError("yahoo down")
-    monkeypatch.setattr(yahoo_source, "yf", Down())
-    out = fundamental_job.run(["US:AAA"])
-    assert out["sector_failed"] == ["US:AAA"] and out["ok"] == 1
-    assert out["results"][0]["sector"] == "Technology"
-    assert sector_store.read("US:AAA")["sector"] == "Technology"
-
-
-def test_kr_symbols_take_no_yahoo_sector(monkeypatch):
-    """KR sectors are the gateway's; the job must not ask yahoo for them."""
-    from src.market.pipeline import fundamental_backfill, fundamental_job
-    monkeypatch.setattr(fundamental_backfill, "fill_one",
-                        lambda sid, years=4: {"symbol_id": sid})
-    monkeypatch.setattr(yahoo_source, "sector", _boom)
-    out = fundamental_job.run(["KR:005930"])
-    assert out["ok"] == 1 and out["sector_failed"] == [] and "sector" not in out["results"][0]
+    asked = []
+    monkeypatch.setattr(fundamental_backfill, "financials", lambda sid, years=4: asked.append(sid) or 0)
+    out = fundamental_job.run(["KR:005930", "US:AAA"])
+    assert asked == ["KR:005930"] and out["ok"] == 2 and out["failed"] == []
+    assert out["results"][1] == {"symbol_id": "US:AAA", "financials_rows": 0, "skipped": "gateway"}

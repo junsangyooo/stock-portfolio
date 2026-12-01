@@ -42,7 +42,6 @@ def test_job_reads_the_rotated_log_when_today_is_empty(tmp_path, monkeypatch):
 
 def test_report_names_no_holding(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "LOGS_DIR", tmp_path)
-    monkeypatch.setattr(paths, "UNIVERSE_DIR", tmp_path)
     account_store.create("alice", "alice", "GENERAL")
     holding_store.upsert("alice", "KR:005930", qty=1, avg_cost=1)
     r = health.report()

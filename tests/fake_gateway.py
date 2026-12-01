@@ -19,9 +19,14 @@ class FakeGateway:
         self.securities: list[dict] = []             # kr_securities rows
         self.sectors: dict[str, dict] = {}           # code → kr_sector row
         self.valuations: dict[str, dict] = {}        # 'KR:005930' → kr_valuation result
+        self.krx_rows: list[dict] = []               # kr_krx_valuation rows (code, date, …)
+        self.etf_info: dict[str, dict] = {}          # code → kr_etf_info row
         self.market: dict[tuple, list[dict]] = {}    # (date, kind) → kr_market rows
         self.latest_day: str | None = None
         self.us_master: dict[str, dict] = {}         # 'NVDA' → us_security row
+        self.us_facts: dict[str, list[dict]] = {}    # 'NVDA' → us_financials rows
+        self.us_quarters: dict[tuple, list[dict]] = {}   # ('NVDA', item) → us_quarterly rows
+        self.minute_bars: dict[str, dict] = {}       # symbol → intraday() answer
         self.us_screen_rows: list[dict] = []
         self.quote_rows: dict[str, dict] = {}        # symbol → quotes() entry
         self.filing_rows: dict[str, list[dict]] = {} # symbol → filings rows
@@ -58,6 +63,22 @@ class FakeGateway:
         self.calls.append(("kr_valuation", symbol, date))
         return self.valuations.get(symbol)
 
+    def kr_valuation_market(self, date):
+        self.calls.append(("kr_valuation_market", date))
+        rows = [{"symbol": s.split(":")[1], **v} for s, v in self.valuations.items() if v.get("date", date) == date]
+        return {"date": date, "rows": rows} if rows else {"date": None, "rows": []}
+
+    def kr_krx_valuation(self, symbol=None, start=None, end=None, date=None):
+        self.calls.append(("kr_krx_valuation", symbol, start, date))
+        if symbol:
+            code = symbol.split(":")[-1]
+            return [dict(r) for r in self.krx_rows if r["code"] == code
+                    and (not start or r["date"] >= start) and (not end or r["date"] <= end)]
+        return [dict(r) for r in self.krx_rows if r["date"] == date]
+
+    def kr_etf_info(self, symbol=None):
+        return self.etf_info.get(symbol.split(":")[-1]) if symbol else list(self.etf_info.values())
+
     def filings(self, symbol=None, start=None, end=None, kind=None, limit=500):
         self.calls.append(("filings", symbol, start))
         return [dict(r) for r in self.filing_rows.get(symbol, [])
@@ -69,8 +90,23 @@ class FakeGateway:
         return [dict(r) for r in self.us_bars.get(symbol, [])
                 if (not start or r["date"] >= start) and (not end or r["date"] <= end)]
 
+    def watch(self, symbols):
+        self.calls.append(("watch", tuple(symbols)))
+        if not self.up:
+            raise OSError("connection refused")
+        return len(symbols)
+
     def us_security(self, symbol):
         return self.us_master.get(symbol.split(":")[-1].upper())
+
+    def us_securities(self, active_only=False):
+        return [dict(r) for r in self.us_master.values() if not active_only or r.get("active", True)]
+
+    def us_financials(self, symbol, item=None, known_by=None):
+        return [dict(r) for r in self.us_facts.get(symbol.split(":")[-1], []) if not item or r["item"] == item]
+
+    def us_quarterly(self, symbol, item, known_by=None):
+        return [dict(r) for r in self.us_quarters.get((symbol.split(":")[-1], item), [])]
 
     def us_search(self, q, limit=20):
         q = q.upper()
@@ -86,6 +122,11 @@ class FakeGateway:
         return {s: dict(self.quote_rows.get(s) or {"price": None, "stale": True, "error": "no quote"})
                 for s in symbols}
 
+    def intraday(self, symbol, days=5, interval=5, extended=False):
+        self.calls.append(("intraday", symbol, days, interval))
+        return dict(self.minute_bars.get(symbol) or {"symbol": symbol, "interval": interval, "bars": [],
+                                                     "error": "창구에 닿지 못함"})
+
     def status(self):
         return {**self.status_doc, "gateway_up": self.up}
 
@@ -100,3 +141,10 @@ def kr_bar(date: str, close: float, **kw) -> dict:
 def us_bar(date: str, close: float, **kw) -> dict:
     return {"date": date, "open": close, "high": close, "low": close, "close": close,
             "adj_close": None, "volume": 1000, "src": "kis", **kw}
+
+
+def krx_row(code: str, date: str, **kw) -> dict:
+    """One kr_krx_valuation row, the client's shape."""
+    return {"code": code, "date": date, "close": None, "eps": None, "per": None, "bps": None, "pbr": None,
+            "dps": None, "div_yield": None, "mktcap": None, "src": "krx_web", "fetched_at": f"{date}T18:40:00+09:00",
+            **kw}

@@ -1,4 +1,5 @@
-"""Quarterly/annual statement store (L2) — data/market.db, table `financials`.
+"""KR quarterly/annual statement store (L2) — data/market.db, table
+`financials`. US statements are the gateway's (market/statements.py).
 
 One row per reporting period. Dedup key = (symbol_id, period); a re-fetch of
 the same period overwrites, which is how restatements land.
@@ -39,8 +40,8 @@ def write(symbol_id: str, rows: Iterable[FinancialRow],
           filed_at: Optional[str] = None) -> int:
     """Upsert on period (re-fetch overwrites). Returns number of NEW periods.
 
-    `filed_at` is the disclosure receipt date: a row's own `filed_at` (DART's
-    receipt number, EDGAR's `filed`) wins, else the batch value. It is what
+    `filed_at` is the disclosure receipt date: a row's own `filed_at` (from
+    DART's receipt number) wins, else the batch value. It is what
     lets a later run tell "we already have this filing" from "a new one
     landed" (analyze.due's filing trigger); a row without one leaves the
     stored stamp alone.
@@ -104,7 +105,7 @@ def latest_filed_at(symbol_ids: Iterable[str]) -> dict:
 
     `filed_at` is the disclosure's own receipt date, which is what lets a
     caller ask "has a filing landed since we last looked at this symbol?"
-    without calling DART or EDGAR. Rows migrated before the column existed
+    without calling DART. Rows migrated before the column existed
     carry NULL and simply do not answer.
     """
     ids = list(dict.fromkeys(symbol_ids))

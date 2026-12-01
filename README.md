@@ -71,14 +71,14 @@ app. `market.db` and `news.db` are shared facts any layer can read. All three ar
 mode, backed up nightly with `VACUUM INTO` and an integrity check before the copy replaces the
 previous one.
 
-**One gateway for market data.** Bars, quotes, the symbol master, ETF facts, KR sectors and KR
-valuation come from stock-information, a separate service on the same host that owns every
-exchange, broker and FX connection with its keys and rate limits. The app reads its files
-read-only through its client (`src/market/source/stockinfo_source.py` is the only module that imports it) and
-asks its local address only for live quotes and US symbols it has not seen yet; nothing is copied
-into this app's databases. The app still calls three sources the gateway does not serve yet: full
-KR statements from OpenDART, US statements from SEC EDGAR, and intraday bars plus US sector tags
-from Yahoo Finance.
+**One gateway for market data.** Bars, intraday bars, quotes, the symbol master, ETF facts,
+sectors, valuation and US statements come from stock-information, a separate service on the same
+host that owns every exchange, broker, SEC and FX connection with its keys and rate limits. The
+app reads its files read-only through its client (`src/market/source/stockinfo_source.py` is the
+only module that imports it) and asks its local address only for live quotes, minute bars and US
+symbols it has not seen yet; nothing is copied into this app's databases. The one source the app
+still calls itself is OpenDART, for the full KR statements of the symbols it holds, and only when
+the gateway's disclosure list shows a new periodic report.
 
 **Scheduled jobs do the collecting; the web process only reads.** Cron runs the news cycle,
 statements, closing snapshots once each market's close is on file, the nightly KR factor table
@@ -125,25 +125,24 @@ Design choices that shape the AI layer:
 
 | Data | Source |
 |---|---|
-| KR daily bars (adjusted), symbol master, ETF NAV and net assets, sectors, valuation | The gateway (KRX official API and web data, DART disclosures) |
-| Live quotes, US daily bars, US symbol master, US conditional screener | The gateway (Korea Investment & Securities Open API) |
+| KR daily bars (adjusted), symbol master, ETF NAV, net assets and class, sectors, valuation | The gateway (KRX official API and web data, DART disclosures) |
+| Live quotes, intraday bars, US daily bars, US symbol master and industry, US conditional screener | The gateway (Korea Investment & Securities Open API) |
+| US financial statements (XBRL facts) | The gateway (SEC EDGAR `companyfacts`) |
 | KR financial statements (full) | OpenDART API |
-| US financial statements (full XBRL history) | SEC EDGAR `companyfacts` API |
-| Intraday bars, US sector tags | `yfinance` |
 | News and research | A curated set of feeds across 23 themes |
 | Alerts | Discord webhook |
 
 A source that fails raises instead of returning an empty frame, so a dead source never looks like
 a symbol with no data, and a gateway that cannot be reached shows on the sources page. KR
-valuation is the gateway's (the exchange's market cap against statements known by that day), so
-every app on the host reads the same number; US valuation is computed here from EDGAR statements
-and the gateway's closes.
+valuation is what the exchange publishes (PER, PBR, EPS, dividend yield; the PSR is the gateway's
+own), read through the gateway; US valuation is computed here from the gateway's EDGAR statements
+and closes.
 
 ## Stack
 
 - **Backend:** Python 3, FastAPI, Uvicorn, Pydantic, pandas, NumPy, SciPy, PyArrow (parquet caches),
   SQLite
-- **Data clients:** the gateway's standard-library client, requests, httpx, yfinance
+- **Data clients:** the gateway's standard-library client, requests, httpx
 - **AI:** Claude Code CLI (`claude -p`, Haiku / Sonnet / Opus 5.5), llama.cpp in Docker serving Qwen
 - **Frontend:** server-rendered HTML with vanilla JS and CSS, hand-drawn SVG charts, design tokens
   exported from Figma into `theme.json`, Pretendard variable font, Lucide icons — no build step
@@ -174,7 +173,7 @@ stock-portfolio/
 ├── src/
 │   ├── core/          paths · KST time · secrets · LLM backends · jobs · usage · backup
 │   ├── universe/      symbol master search (the gateway's)
-│   ├── market/        gateway reads · DART/EDGAR/yahoo · stores · statements job · factor table · peers
+│   ├── market/        gateway reads · DART · stores · statements job · factor table · peers
 │   ├── research/
 │   │   ├── chart/        indicators/ · structure/ · multi-timeframe engine
 │   │   ├── fundamental/  statement assembly and quality metrics

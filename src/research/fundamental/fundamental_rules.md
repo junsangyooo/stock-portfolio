@@ -1,7 +1,7 @@
 # 펀더멘털 해석 사전 (Fundamental Reference)
 
 > **용도**: 종합 분석(claude -p 한 콜, `src/research/analyze`)이 정적 펀더멘털 지표를 해석할 때 참조하는 재무 도메인의 사전. 재료는 `src/research/fundamental`이 조립한다.
-> 정량(chart)·정성(news)과 분리된 **고정 소스(DART·EDGAR 재무, 공용 자료 창구의 시세·가치 지표) 지표 전용** 룰. 검증된 투자 프레임워크를 우리 실제 수집 필드에 1:1 매핑.
+> 정량(chart)·정성(news)과 분리된 **고정 소스(DART 재무, 공용 자료 창구의 시세·가치 지표·미국 EDGAR 재무) 지표 전용** 룰. 검증된 투자 프레임워크를 우리 실제 수집 필드에 1:1 매핑.
 >
 > **사용법**:
 > 1. `financials`(재무)·`valuation`(가치 지표 최신값)과 파생 지표, 그리고 동종 백분위(`peer.percentiles`)를 입력으로 받는다.
@@ -18,7 +18,7 @@
 ### L1 밸류에이션 (`valuation`, 최신값)
 `per` · `pbr` · `psr` · `eps` · `bps` · `dps` · `div_yield`(%) · `market_cap`
 
-> 국내는 거래소 시가총액 ÷ 그날까지 알려진 재무(최근 4분기 합). **국내 `per`·`eps`는 아직 비어 있다**(공시 자료에 당기순이익이 없음) — 결손으로 다루고 `pbr`·`psr`·동종 백분위로 밸류를 본다. 자기 역사 밴드(`valuation_band`)는 미국만 있다. 미국은 최근 연간 EPS·자본 × 종가.
+> 국내 `per`·`pbr`·`eps`·`bps`·`dps`·`div_yield`·`market_cap`은 거래소가 낸 값(최근 사업보고서의 주당 값 ÷ 그날 종가)이고, `psr`만 공용 자료 창구 계산(시가총액 ÷ 최근 4분기 매출)이다. 적자 등으로 거래소가 PER을 내지 않으면 `per`·`eps`가 비어 있다 — 결손으로 다루고 `pbr`·`psr`·동종 백분위로 본다. 자기 역사 밴드(`valuation_band`)는 지난 3년 기준이고, `window_n`(일수)이 짧으면(보유 종목은 2026-08-13부터) 위치를 약하게 읽는다. 미국은 최근 연간 EPS·자본 × 종가.
 
 ### L2 재무제표 (`financials`, 분기/연간 시계열)
 `revenue` · `gross_profit` · `operating_income` · `net_income` · `eps` · `total_assets` · `total_liabilities` · `total_equity` · `current_assets` · `current_liabilities` · `operating_cf` · `investing_cf` · `financing_cf`

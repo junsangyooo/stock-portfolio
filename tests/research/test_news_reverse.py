@@ -95,13 +95,34 @@ def test_us_names_match_without_legal_suffix_and_by_ticker(monkeypatch):
                                                ("US:F", None, "Ford Motor Company")])
     entries = _name_entries()
     names = {n for n, _ in entries}
-    assert {"Broadcom Inc", "Broadcom", "AVGO"} <= names
+    assert {"broadcom inc", "broadcom", "AVGO"} <= names    # US names folded, tickers not
     assert "F" not in names          # 1-letter ticker stays out
-    assert "Ford Motor" in names     # suffix stripped
+    assert "ford motor" in names     # suffix stripped
 
     corpus = "Broadcom beats estimates; AVGO up 5% after hours"
     hits = _count_masked(corpus, entries)
     assert hits.get("US:AVGO") == 2
+
+
+def test_a_us_name_ignores_case_and_a_ticker_does_not(monkeypatch):
+    """The gateway's US names are SEC's: 'MICROSOFT CORP', 'Tesla, Inc.'."""
+    from src.research.news.reverse import _name_entries, _strip_en_suffix
+    import src.universe.search as uni
+
+    assert _strip_en_suffix("Tesla, Inc.") == "Tesla"
+    assert _strip_en_suffix("NORTHROP GRUMMAN CORP /DE/") == "NORTHROP GRUMMAN"     # SEC's state of incorporation
+    assert _strip_en_suffix("Core Scientific, Inc./tx") == "Core Scientific"
+    monkeypatch.setattr(uni, "names", lambda: [("US:MSFT", None, "MICROSOFT CORP"),
+                                               ("US:TSLA", None, "Tesla, Inc."),
+                                               ("US:NOC", None, "NORTHROP GRUMMAN CORP /DE/"),
+                                               ("US:TGT", None, "TARGET CORP"),
+                                               ("US:COST", None, "COSTCO WHOLESALE CORP /NEW"),
+                                               ("KR:000660", "SK하이닉스", None)])
+    entries = _name_entries()
+    hits = _count_masked("Microsoft·TESLA 급등, Northrop Grumman 수주 — target 가격과 cost 부담, "
+                         "SK하이닉스 신고가에 sk하이닉스도", entries)
+    # a name must stand capitalised ('target' is no Target), 'cost' is no COST, KR names stay exact
+    assert hits == {"US:MSFT": 1, "US:TSLA": 1, "US:NOC": 1, "KR:000660": 1}
 
 
 # ── "did anything important name this company since?" ─────────────────────

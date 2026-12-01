@@ -38,7 +38,7 @@ JOBS = (
     ("analysis", "analysis.log", 4 * 24, 1, None, 3),   # weekdays only
 )
 # Keys whose non-empty value means something in the run went wrong.
-_BAD = ("failed", "sector_failed", "accounts_failed", "accounts_without_snapshot", "quotes_stale",
+_BAD = ("failed", "accounts_failed", "accounts_without_snapshot", "quotes_stale",
         "closes_missing", "errors", "error")
 
 

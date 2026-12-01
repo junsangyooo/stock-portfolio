@@ -1,27 +1,10 @@
-"""Shapes shared by the outside sources this app still calls itself
-(DART, EDGAR, yahoo — see source/stockinfo_source.py for why they remain).
+"""The statement row the one outside source this app still calls itself
+(DART — see source/stockinfo_source.py for why) hands to the store.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
-
-
-class SourceError(RuntimeError):
-    """A source failed to answer — network, scrape, rate limit. Raised
-    instead of returning [] or None: an empty answer reads as "nothing new"
-    and a dead feed then looks like a quiet market (ops notes §11 소스 실패).
-    Batch callers catch it per symbol and name the symbol in their summary."""
-
-
-@dataclass
-class OHLCVBar:
-    ts: int               # unix seconds at bar OPEN
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float
 
 
 @dataclass
@@ -30,7 +13,7 @@ class FinancialRow:
     period: str                          # "2024Q3" | "2024FY"
     fs_div: str = "CFS"                  # CFS=consolidated, OFS=separate
     report_date: str = ""               # ISO date (period end / filing)
-    source: str = ""                    # dart | edgar
+    source: str = ""                    # dart
     revenue: Optional[float] = None
     gross_profit: Optional[float] = None
     operating_income: Optional[float] = None

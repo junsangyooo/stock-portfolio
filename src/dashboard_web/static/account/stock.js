@@ -1163,7 +1163,8 @@
       return;
     }
     const c = ccy(v);
-    v.els.fundMeta.textContent = f.latest_period ? shortPeriod(f.latest_period) + ' 기준' : '';
+    v.els.fundMeta.textContent = [f.latest_period ? shortPeriod(f.latest_period) + ' 기준' : '',
+      f.valuation_date ? 'PER·PBR ' + S.fmtDate(f.valuation_date) + ' 종가' : ''].filter(Boolean).join(' · ');
     // quarters only — an annual row (2025FY) in the run would read as a spike
     const series = (f.financials_series || []).filter(r => /Q\d$/.test(r.period || '')).slice(-5);
     if (series.length) {
@@ -1180,15 +1181,17 @@
         el('span', { className: 't-muted' }, ['/' + q.max]), bar]));
     }
     // 동종 백분위 (market/peer): where this value sits among the peer group
-    // (basis); without one, PER·PBR fall back to the symbol's own 3-year range
+    // (basis); without one, PER·PBR fall back to the symbol's own range — up to three
+    // years, shorter where the record is (a held KR stock's starts 2026-08-13)
     const band = f.valuation_band || {};
-    const years = band.window_n ? Math.max(1, Math.round(band.window_n / 245)) : null;
+    const span = !band.window_n ? null : band.window_n >= 200 ? Math.round(band.window_n / 245) + '년'
+      : Math.max(1, Math.round(band.window_n / 21)) + '개월';
     const peer = f.peer && !f.peer.error ? f.peer : null;
     const pm = k => (peer && peer.metrics && peer.metrics[k] && peer.metrics[k].percentile != null ? peer.metrics[k] : null);
     const rank = (k, own) => {
       const m = pm(k);
       if (m) return { p: m.percentile / 100, text: '동종 ' + Math.round(m.percentile) + '%', title: peer.basis + ' ' + m.n + '개 종목 중 아래에서 ' + Math.round(m.percentile) + '%' };
-      if (own != null && band.available) return { p: own, text: (years ? '지난 ' + years + '년 중 ' : '') + Math.round(own * 100) + '%', title: '이 종목의 지난 값 범위에서의 위치' };
+      if (own != null && band.available) return { p: own, text: (span ? '지난 ' + span + ' 중 ' : '') + Math.round(own * 100) + '%', title: '이 종목의 지난 값 범위에서의 위치' };
       return null;
     };
     const tile = (label, val, r) => {
@@ -1259,6 +1262,7 @@
       t('괴리율', S.fmtPnlPct(e.premium_pct, 2)),
       t('3개월 수익률', S.fmtPnlPct(e.return_3m_pct, 1), trendCls(e.return_3m_pct)),
       t('순자산', aum),
+      e.category ? t('분류', e.category) : null,
       e.index_name ? t('기초지수', e.index_name) : null,
       e.value_eok != null ? t('거래대금', '₩' + num(e.value_eok, 0) + '억') : null,
     ]));

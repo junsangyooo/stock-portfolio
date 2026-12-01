@@ -1,8 +1,7 @@
-"""market/valuation.py — KR is the gateway's; US is statements × the gateway's closes."""
-from src.market import valuation as mv
-from src.market.source.base import FinancialRow
-from src.market.store import financials_store
-from tests.fake_gateway import us_bar
+"""market/valuation.py — KR is the exchange's (through the gateway); US is the
+gateway's EDGAR statements × its closes."""
+from src.market import bars, valuation as mv
+from tests.fake_gateway import krx_row, us_bar
 
 
 def test_build_from_fy():
@@ -50,28 +49,44 @@ def test_zero_close_skipped():
     assert [p["date"] for p in pts] == ["d2"]
 
 
-def test_kr_is_the_gateways(gateway):
-    gateway.valuations["KR:005930"] = {
-        "symbol": "005930", "date": "2026-11-27", "close": 100.0, "mktcap": 1000.0,
-        "per": 10.0, "pbr": 2.0, "psr": 1.5, "div_yield": 1.0,
-        "inputs": {"net_income_ttm": 100.0, "revenue_ttm": 666.0, "equity": 500.0, "dps": 1.0}}
-    v = mv.latest("KR:005930")
-    # shares = mktcap / close = 10
-    assert v == {"date": "2026-11-27", "per": 10.0, "pbr": 2.0, "psr": 1.5, "eps": 10.0,
-                 "bps": 50.0, "dps": 1.0, "div_yield": 1.0, "market_cap": 1000.0}
-    assert mv.history("KR:005930") is None
-    assert mv.latest("KR:000000") == {}
-    # a bar and a market cap, but no statements: no valuation (the page says so)
-    gateway.valuations["KR:000001"] = {"date": "2026-11-27", "close": 1.0, "mktcap": 10.0,
-                                       "per": None, "pbr": None, "psr": None, "div_yield": None,
-                                       "inputs": {"net_income_ttm": None, "equity": None, "dps": None}}
-    assert mv.latest("KR:000001") == {}
+def test_kr_is_the_exchanges_with_the_gateways_psr(gateway):
+    old, day = bars.start_for(400), bars.start_for(1)
+    gateway.krx_rows = [
+        krx_row("005930", old, per=8.0, pbr=1.0, eps=600.0, mktcap=900.0),
+        krx_row("005930", day, per=10.0, pbr=2.0, eps=600.0, bps=3000.0, dps=60.0, div_yield=1.0, mktcap=1000.0),
+        krx_row("000001", day, mktcap=10.0),        # a market cap and nothing else: no valuation
+    ]
+    gateway.valuations["KR:005930"] = {"date": day, "per": None, "pbr": 9.9, "psr": 1.5}
+    assert mv.latest("KR:005930") == {"date": day, "per": 10.0, "pbr": 2.0, "psr": 1.5, "eps": 600.0,
+                                      "bps": 3000.0, "dps": 60.0, "div_yield": 1.0, "market_cap": 1000.0}
+    hist = mv.history("KR:005930")
+    assert [h["per"] for h in hist] == [8.0, 10.0]          # the own-history band's series
+    assert mv.latest("KR:005930", hist)["psr"] == 1.5       # one read serves both
+    assert mv.latest("KR:000001") == {} and mv.latest("KR:000000") == {}
+    gateway.valuations["KR:005930"]["flags"] = ["no_recent_reports"]
+    assert mv.latest("KR:005930")["psr"] is None                # the gateway's flags doubt it
+    assert mv.kr_psr({"psr": 2.0, "flags": ["dividend_stale"]}) == 2.0   # a mark about something else
+
+
+def test_a_value_older_than_a_month_is_no_latest_value(gateway):
+    gateway.krx_rows = [krx_row("005930", bars.start_for(60), pbr=1.0)]
+    assert mv.latest("KR:005930") == {}
+    assert mv.latest("KR:005930", mv.history("KR:005930")) == {}
+
+
+def _us_statements(gateway, sym, eps=1.0, ni=100.0, equity=400.0):
+    gateway.us_facts[sym] = [
+        {"item": "eps_basic", "rank": 0, "unit": "USD/shares", "start_date": "2025-01-01", "end_date": "2025-12-31",
+         "value": eps, "form": "10-K", "filed": "2026-02-10", "known_at": "2026-02-11T12:59:59+09:00"},
+        {"item": "net_income", "rank": 0, "unit": "USD", "start_date": "2025-01-01", "end_date": "2025-12-31",
+         "value": ni, "form": "10-K", "filed": "2026-02-10", "known_at": "2026-02-11T12:59:59+09:00"}]
+    gateway.us_quarters[(sym, "equity")] = [
+        {"start_date": "", "end_date": "2025-12-31", "fq": None, "value": equity, "derived": False,
+         "known_at": "2026-02-11T12:59:59+09:00"}]
 
 
 def test_us_is_statements_times_the_gateways_closes(gateway):
-    from src.market import bars
-    financials_store.write("US:AAA", [FinancialRow(period="2025FY", source="edgar",
-                                                   net_income=100.0, eps=1.0, total_equity=400.0)])
+    _us_statements(gateway, "AAA")
     day = bars.start_for(1)
     gateway.us_bars["US:AAA"] = [us_bar(day, 20.0)]
     v = mv.latest("US:AAA")

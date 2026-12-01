@@ -1,9 +1,6 @@
 """The symbol master, read from the gateway (universe/search.py)."""
 from __future__ import annotations
 
-import json
-
-import src.core.paths as paths
 from src.universe import search as uni
 
 
@@ -60,12 +57,13 @@ def test_a_failed_reload_keeps_the_last_good_list(gateway, monkeypatch):
 
 def test_us_is_looked_up_in_the_gateways_master(gateway, monkeypatch):
     gateway.us_master = {"NVDA": {"symbol": "NVDA", "name": "NVIDIA CORP", "exchange": "NAS",
-                                  "kind": "stock", "currency": "USD"},
+                                  "kind": "stock", "currency": "USD", "industry": "반도체 및 반도체장비"},
                          "SPY": {"symbol": "SPY", "name": "SPDR S&P 500", "exchange": "AMS",
                                  "kind": "etf", "currency": "USD"}}
     nv = uni.get("US:NVDA")
     assert (nv["market"], nv["name_en"], nv["is_etf"], nv["currency"]) == ("NASDAQ", "NVIDIA CORP", False, "USD")
-    assert uni.get("US:SPY")["is_etf"]
+    assert nv["sector"] == "반도체 및 반도체장비"
+    assert uni.get("US:SPY")["is_etf"] and uni.get("US:SPY")["sector"] is None
     assert uni.get("US:NONE") is None
     monkeypatch.setattr(gateway, "us_security", lambda s: (_ for _ in ()).throw(AssertionError("asked twice")))
     assert uni.get("US:NVDA")["code"] == "NVDA"              # cached
@@ -73,14 +71,24 @@ def test_us_is_looked_up_in_the_gateways_master(gateway, monkeypatch):
     assert uni.currency_of("US:ZZZ", {}) == "USD" and uni.currency_of("KR:1", {}) == "KRW"
 
 
-def test_names_are_kr_from_the_gateway_and_us_from_the_last_listing(gateway):
+def test_names_are_kr_and_us_from_the_gateway_with_sec_names(gateway):
     _kr(gateway)
-    paths.UNIVERSE_DIR.mkdir(parents=True, exist_ok=True)
-    (paths.UNIVERSE_DIR / "us.json").write_text(json.dumps({"items": [
-        {"symbol_id": "US:AVGO", "name_en": "Broadcom Inc"}]}), encoding="utf-8")
+    gateway.us_master = {
+        "AVGO": {"symbol": "AVGO", "kind": "stock", "name": "BROADCOM INC", "sec_name": "Broadcom Inc."},
+        "ZETA": {"symbol": "ZETA", "kind": "stock", "name": "ZETA GLOBAL HOLDINGS CORP", "sec_name": None},
+        "NATO": {"symbol": "NATO", "kind": "etf", "name": "THEMES TRANSATLANTIC DEFENSE ETF"},   # a fund
+        "DTE": {"symbol": "DTE", "kind": "stock", "cik": "936340", "name": "DTE ENERGY CO", "sec_name": "DTE ENERGY CO"},
+        "DTB": {"symbol": "DTB", "kind": "stock", "cik": "936340", "sec_name": "DTE ENERGY CO",
+                "name": "DTE ENERGY CO 2020 SERIES G 4.375% JR SUB DEB"},                       # its note
+        "OLD": {"symbol": "OLD", "kind": "stock", "name": "GONE CORP", "active": False},
+    }
     names = uni.names()
     assert ("KR:005930", "삼성전자", None) in names
-    assert ("US:AVGO", None, "Broadcom Inc") in names
+    assert ("US:AVGO", None, "Broadcom Inc.") in names
+    assert ("US:ZETA", None, "ZETA GLOBAL HOLDINGS CORP") in names          # no SEC name: the broker's
+    assert not {"US:NATO", "US:OLD"} & {s for s, *_ in names}
+    assert ("US:DTE", None, "DTE ENERGY CO") in names
+    assert ("US:DTB", None, "DTE ENERGY CO 2020 SERIES G 4.375% JR SUB DEB") in names
 
 
 def test_a_failed_first_read_is_retried_after_a_pause_not_on_every_lookup(gateway, monkeypatch):
@@ -90,14 +98,17 @@ def test_a_failed_first_read_is_retried_after_a_pause_not_on_every_lookup(gatewa
     assert len(reads) == 1
 
 
-def test_the_us_listing_is_read_once(gateway, monkeypatch):
-    paths.UNIVERSE_DIR.mkdir(parents=True, exist_ok=True)
-    (paths.UNIVERSE_DIR / "us.json").write_text(json.dumps({"items": [
-        {"symbol_id": "US:AVGO", "name_en": "Broadcom Inc"}]}), encoding="utf-8")
+def test_the_us_listing_is_read_once_and_a_failed_read_keeps_the_last(gateway, monkeypatch):
+    gateway.us_master = {"AVGO": {"symbol": "AVGO", "kind": "stock", "name": "BROADCOM INC",
+                                  "sec_name": "Broadcom Inc."}}
     uni.names()
-    monkeypatch.setattr(type(paths.UNIVERSE_DIR), "read_text",
-                        lambda self, **k: (_ for _ in ()).throw(AssertionError("read again")))
-    assert ("US:AVGO", None, "Broadcom Inc") in uni.names()
+    monkeypatch.setattr(gateway, "us_securities", lambda **k: (_ for _ in ()).throw(AssertionError("read again")))
+    assert ("US:AVGO", None, "Broadcom Inc.") in uni.names()
+    monkeypatch.setattr(uni, "_us_names", (0.0, uni._us_names[1]))            # expired
+    monkeypatch.setattr(gateway, "us_securities", lambda **k: (_ for _ in ()).throw(OSError("down")))
+    assert ("US:AVGO", None, "Broadcom Inc.") in uni.names()
+    monkeypatch.setattr(gateway, "us_securities", lambda **k: (_ for _ in ()).throw(AssertionError("asked at once")))
+    assert ("US:AVGO", None, "Broadcom Inc.") in uni.names()                 # retried after a pause, not now
 
 
 def test_stocks_come_before_the_funds_named_after_them(gateway):

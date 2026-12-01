@@ -7,12 +7,12 @@ which is how a Korean utility and a US software company end up judged by the
 same yardstick.
 
 Peers = the same sector in the whole-market KR table (market/screener.py: every
-listed stock, one day, the gateway's valuation). Falls back to the whole
+listed stock, one day, the exchange's valuation and the gateway's PSR). Falls back to the whole
 market when the sector is unknown or too thin to mean anything — and says so,
 because a percentile computed against 4 companies is noise wearing a number.
 
-US symbols have no peer table: the gateway has no US statements yet, and this
-app keeps statements only for what it holds.
+US symbols have no peer table: there is no whole-market US table (the
+gateway's US statements cover the symbols apps registered).
 """
 from __future__ import annotations
 

@@ -2,16 +2,18 @@
 percentiles both read it.
 
 Built once a day from the gateway, after it has the day's rows (cron, 19:10
-KST): every listed stock's valuation as the gateway computes it, with its
-market, sector and trading value. One parquet per trading day under
-data/market/kr_factors/. Building it is ~3 minutes of reads (the gateway
-computes valuation one symbol at a time), so a reader never builds — it takes
-the newest table.
+KST, again at 20:10 when the first try found the exchange's figures missing):
+every listed stock's valuation as the exchange publishes it (PER, PBR, EPS,
+dividend yield — market/valuation.py says why), the gateway's PSR (unless its
+flags doubt it), and the
+stock's market, sector and trading value. One parquet per trading day under
+data/market/kr_factors/. Three whole-day reads, a few seconds; a reader never
+builds — it takes the newest table.
 
 Columns: name, market (KOSPI | KOSDAQ | KONEX), sector, per, pbr, psr, eps,
 div (배당수익률 %), mcap_eok (시가총액 억원), value_eok (거래대금 억원).
-Index = 6-digit code. PER and EPS stay empty until the gateway's disclosure
-collector carries net income.
+Index = 6-digit code. PER and EPS are empty where the exchange gives none (a
+loss, or no annual report yet).
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ import pandas as pd
 
 from ..core.paths import MARKET_DIR
 from .source import stockinfo_source
-from . import sector
+from . import sector, valuation
 
 
 SCREENER_DIR = MARKET_DIR / "kr_factors"
@@ -33,25 +35,29 @@ COLUMNS = ["name", "market", "sector", "per", "pbr", "psr", "eps", "div",
 
 def build(day: str | None = None) -> tuple[str, pd.DataFrame]:
     """The table for `day` (default: the gateway's newest session), written
-    to its parquet. Raises when the gateway has no rows for the day."""
+    to its parquet. Raises when the gateway has no rows for the day, or not
+    yet the exchange's valuation for it (the table on file stays the last
+    whole one)."""
     si = stockinfo_source.client()
     day = day or si.kr_latest_day()
     rows = si.kr_market(day, "stock") if day else []
     if not rows:
         raise RuntimeError(f"the gateway has no KR stock rows for {day}")
+    krx = {r["code"]: r for r in si.kr_krx_valuation(date=day)}
+    if not krx:
+        raise RuntimeError(f"the gateway has no exchange valuation for {day} yet")
+    own = si.kr_valuation_market(day)
+    psr = {r["symbol"]: valuation.kr_psr(r) for r in own.get("rows") or []} if own.get("date") == day else {}
     sectors = sector.kr_labels()
     out = []
     for r in rows:
-        v = si.kr_valuation(f"KR:{r['code']}", day) or {}
-        ni = (v.get("inputs") or {}).get("net_income_ttm")
-        shares = r.get("shares")
+        v = krx.get(r["code"]) or {}
         out.append({
             "code": r["code"], "name": r.get("name"),
             "market": stockinfo_source.KR_MARKET.get(r.get("market") or "", r.get("market")),
             "sector": sectors.get(r["code"]),
-            "per": v.get("per"), "pbr": v.get("pbr"), "psr": v.get("psr"),
-            "eps": ni / shares if ni is not None and shares else None,
-            "div": v.get("div_yield"),
+            "per": v.get("per"), "pbr": v.get("pbr"), "psr": psr.get(r["code"]),
+            "eps": v.get("eps"), "div": v.get("div_yield"),
             "mcap_eok": round(r["mktcap"] / 1e8) if r.get("mktcap") else None,
             "value_eok": round(r["value"] / 1e8, 1) if r.get("value") is not None else None,
         })

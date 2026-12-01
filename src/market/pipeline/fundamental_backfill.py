@@ -1,14 +1,14 @@
-"""Statements (L2) for one symbol — the part of the fundamentals the gateway
-does not serve yet.
+"""KR statements (L2) for one symbol — the part of the fundamentals the
+gateway does not serve yet (its disclosure collector carries five accounts).
 
-  KR  DART full statements, fetched only when the gateway's disclosure list
-      shows a periodic report (사업 · 반기 · 분기보고서, corrections included)
-      received after the newest one stored — a held company files four times
-      a year, and asking DART for five years of reports every morning spent
-      ~700 calls a day of the key the gateway's collector also uses.
-  US  EDGAR companyfacts, one request per symbol.
+DART full statements, fetched only when the gateway's disclosure list shows a
+periodic report (사업 · 반기 · 분기보고서, corrections included) received after
+the newest one stored — a held company files four times a year, and asking
+DART for five years of reports every morning spent ~700 calls a day of the
+key the gateway's collector also uses.
 
-Valuation is not collected: it is read when asked (market/valuation.py).
+US statements and all valuation are not collected: they are read when asked
+(market/statements.py, market/valuation.py).
 Idempotent: the store upserts on period, so a re-fetch overwrites
 (restatements land that way).
 """
@@ -49,15 +49,11 @@ def new_periodic_report(symbol_id: str) -> bool:
 
 def financials(symbol_id: str, years: int = 4) -> int:
     """New periods written (0 when nothing new was filed)."""
-    if split_symbol(symbol_id)[0] == "KR":
-        if not new_periodic_report(symbol_id):
-            return 0
-        # A DART failure raises (dart_source.DartError) and the job records
-        # the symbol as failed; it must not become "no statements".
-        rows = _dart_source().get_financials(symbol_id, years=years)
-    else:
-        from ..source import edgar_source
-        rows = edgar_source.get_financials(symbol_id, years=max(years, 6))
+    if not new_periodic_report(symbol_id):
+        return 0
+    # A DART failure raises (dart_source.DartError) and the job records the
+    # symbol as failed; it must not become "no statements".
+    rows = _dart_source().get_financials(symbol_id, years=years)
     return financials_store.write(symbol_id, rows)
 
 
@@ -83,8 +79,11 @@ def sanity_check(symbol_id: str) -> List[str]:
 
 
 def fill_one(symbol_id: str, years: int = 4) -> dict:
-    """Statements for one symbol. ETFs have none (market/etf.py covers them)."""
+    """Statements for one KR symbol. ETFs have none (market/etf.py covers
+    them), and a US symbol's are the gateway's."""
     from ...universe import search as uni_search
+    if split_symbol(symbol_id)[0] != "KR":
+        return {"symbol_id": symbol_id, "financials_rows": 0, "skipped": "gateway"}
     if uni_search.is_etf(symbol_id):
         return {"symbol_id": symbol_id, "financials_rows": 0, "skipped": "etf"}
     out = {"symbol_id": symbol_id, "financials_rows": financials(symbol_id, years=years)}

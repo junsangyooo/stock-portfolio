@@ -36,7 +36,6 @@ def temp_books(tmp_path, monkeypatch):
     # the server would otherwise append rows for calls nobody made.
     monkeypatch.setattr(paths, "LOGS_DIR", tmp_path / "logs")
     # the last US listing the news matcher reads (universe.search.names)
-    monkeypatch.setattr(paths, "UNIVERSE_DIR", tmp_path / "universe")
     monkeypatch.setattr(paths, "ensure_dirs", lambda: None)
     monkeypatch.setattr(paths, "CHAT_CWD", tmp_path / "chat_sandbox")
     # The account book and the session secret are bound when their own

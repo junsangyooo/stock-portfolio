@@ -9,7 +9,8 @@ The sector is the exchange's industry index (KOSPI), or the standard
 industrial classification where a KOSDAQ company has none.
 
 US: looked up per symbol in the gateway's US master (the broker's listing
-file, refreshed daily), so a new listing is findable the day it appears.
+file, refreshed daily), so a new listing is findable the day it appears. The
+sector is the broker's industry, as far as the gateway has filled it in.
 
 API:
   search(q, region=None, limit=20) → list[item]
@@ -22,14 +23,12 @@ An item is {symbol_id, market, code, name_kr, name_en, sector, currency, is_etf}
 """
 from __future__ import annotations
 
-import json
 import logging
 import time
 from datetime import date, timedelta
 from threading import Lock
 from typing import List, Optional
 
-from ..core import paths
 from ..market import sector
 from ..market.source import stockinfo_source
 
@@ -47,7 +46,7 @@ _lock = Lock()
 _kr: List[dict] = []           # recently quoted, for search and names
 _kr_by_id: dict[str, dict] = {}
 _us: dict[str, tuple[float, Optional[dict]]] = {}
-_us_names: tuple[float, list] = (0.0, [])   # (file mtime, rows)
+_us_names: tuple[float, list] = (0.0, [])   # (read at, rows)
 _loaded_at: float = 0.0
 _tried_at: float = 0.0
 
@@ -62,7 +61,7 @@ def _kr_item(r: dict, sector_label: Optional[str]) -> dict:
 def _us_item(r: dict) -> dict:
     return {"symbol_id": f"US:{r['symbol']}", "market": _US_MARKET.get(r.get("exchange") or "", r.get("exchange")),
             "code": r["symbol"], "name_kr": None, "name_en": r.get("name"),
-            "sector": None, "currency": (r.get("currency") or "USD").upper(),
+            "sector": r.get("industry") or None, "currency": (r.get("currency") or "USD").upper(),
             "is_etf": r.get("kind") == "etf"}
 
 
@@ -178,27 +177,40 @@ def search(q: str, region: Optional[str] = None, limit: int = 20) -> List[dict]:
 
 
 def _us_listing() -> list:
-    """The last US listing this app built (data/universe/us.json, 2026-11-30),
-    read once per file version."""
+    """Every listed US stock with its SEC name ('Alphabet Inc.'), else the
+    broker's upper-case one — re-read every few hours, the last good list
+    kept when a read fails. Funds are left out, as they always were here: a
+    headline names a fund by its issuer, and their tickers are words (NATO,
+    DRAM, CHIP). A company's notes, units and preferreds share its SEC name,
+    so only its plain share (the shortest broker name) carries it — "DTE
+    Energy" is DTE, not the DTB note; the others keep their own long names."""
     global _us_names
-    path = paths.UNIVERSE_DIR / "us.json"
-    try:
-        mtime = path.stat().st_mtime
-        if mtime != _us_names[0]:
-            items = json.loads(path.read_text(encoding="utf-8")).get("items", [])
-            _us_names = (mtime, [(it["symbol_id"], None, it.get("name_en"))
-                                 for it in items if it.get("symbol_id")])
-    except (OSError, json.JSONDecodeError):
-        return []
-    return _us_names[1]
+    with _lock:
+        if time.time() - _us_names[0] < _CACHE_TTL_S:
+            return _us_names[1]
+        try:
+            stocks = [r for r in stockinfo_source.client().us_securities(active_only=True)
+                      if r.get("kind") == "stock"]
+        except Exception as e:  # noqa: BLE001 — keep the last good list
+            log.error("universe: US listing read failed, keeping the previous list: %s", e)
+            stocks = []
+        plain: dict[str, dict] = {}
+        for r in stocks:
+            k = r.get("cik") or r["symbol"]
+            if k not in plain or (len(r.get("name") or ""), r["symbol"]) < (len(plain[k].get("name") or ""),
+                                                                          plain[k]["symbol"]):
+                plain[k] = r
+        rows = [(f"US:{r['symbol']}", None,
+                 (r.get("sec_name") if plain[r.get("cik") or r["symbol"]] is r else None) or r.get("name"))
+                for r in stocks]
+        # an empty answer is a failed read too; ask again after a pause
+        _us_names = (time.time(), rows) if rows else (time.time() - _CACHE_TTL_S + _RETRY_S, _us_names[1])
+        return _us_names[1]
 
 
 def names() -> List[tuple]:
     """(symbol_id, name_kr, name_en) for every symbol the news matcher looks
-    for. KR comes from the gateway. US comes from the last US listing this app
-    built: the gateway has no call that lists every US symbol yet, and its
-    names are upper-case, which prose never is. Replace this half when the
-    gateway lists US symbols."""
+    for, KR and US, from the gateway."""
     _ensure_loaded()
     return [(it["symbol_id"], it["name_kr"], None) for it in _kr] + _us_listing()
 

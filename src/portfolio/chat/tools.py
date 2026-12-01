@@ -51,8 +51,8 @@ Commands:
   theme_symbols <theme_id>    theme → symbols (tagged + news-mentioned)
                               opt: days=7 limit=30
 
-stdout carries the JSON and nothing else: a dependency that prints (yfinance
-does) would sit in front of it, so command output is captured and only the
+stdout carries the JSON and nothing else: a dependency that prints would sit
+in front of it, so command output is captured and only the
 result object is written to the real stream.
 """
 from __future__ import annotations
@@ -188,7 +188,7 @@ def _cmd_fundamental(symbol_id: str) -> dict:
     from ...universe import search as uni_search
     sid = _sid(symbol_id)
     bars.track(sid)                            # US valuation needs its closes
-    if financials_store.read(sid).empty:       # first sight: statements (~5s)
+    if sid.startswith("KR:") and financials_store.read(sid).empty:   # first sight: DART (~5s)
         from ...market.pipeline.fundamental_backfill import fill_one
         fill_one(sid)
     facts = assemble_display(

@@ -1,49 +1,59 @@
 """Valuation — PER, PBR, PSR, EPS, BPS, DPS, dividend yield, market cap.
 
-KR is the gateway's: market cap is the exchange's figure for the day, and the
-statements are the ones known by that day (one formula for every app on the
-server). PER and EPS stay empty until the disclosure collector carries net
-income; PBR, PSR and the dividend yield are there now.
+KR is what the exchange publishes (the gateway's copy of KRX's PER/PBR
+screen, every evening after 18:30, kept from 2023-08 — held symbols only from
+2026-08-13): per-share figures from the latest annual report against the
+day's close. The exchange has no PSR, so that one is the gateway's own
+(market cap ÷ the last four quarters' revenue known by that day). The gateway
+keeps every value and marks what to doubt (`flags`); a PSR whose revenue lags
+the company's latest report, or that has no recent report, is left out. Measured
+2026-11-30, the gateway's own PBR agreed with the exchange's within 10% for
+half the market only (005930 1.82 vs 3.0), so the exchange's is the one shown.
 
-US is computed here, because the gateway has no US statements yet: the EDGAR
-rows this app stores (store/financials_store.py) against the gateway's closes.
-One latest annual EPS (else the latest quarter × 4) and one book value per
-share are applied across the close series, so PER/PBR move with the price.
-Replace it with the gateway's when it carries US statements.
+US is computed here from the gateway's EDGAR statements (market/statements.py)
+against its closes: one latest annual EPS (else the latest quarter × 4) and
+one book value per share applied across the close series, so PER/PBR move
+with the price.
 
-Nothing is stored: a latest value is one read, and the US history is a few
-hundred closes against twenty statement rows.
+Nothing is stored: a latest value is one or two reads, and a history is three
+years of daily rows.
 """
 from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from ..core import kst
 from ..core.paths import split_symbol
-from . import bars
+from . import bars, statements
 from .source import stockinfo_source
-from .store import financials_store
 
 # A valuation is there when one of these is: market cap alone values nothing.
 RATIOS = ("per", "pbr", "psr", "div_yield")
+# The gateway's marks that make its PSR not the company's current one
+_PSR_DOUBT = {"revenue_ttm_behind", "no_recent_reports"}
+# A figure older than this is no latest value: the exchange's arrive every
+# evening, so ten calendar days only ever pass over a long holiday. Between
+# the health check's four days and this, it is shown with its date and the
+# sources page counts it late.
+_LATEST_DAYS = 10
 
 Num = Optional[float]
 
 
-def _kr(symbol_id: str) -> dict:
-    v = stockinfo_source.client().kr_valuation(symbol_id, kst.today())
-    if not v:
-        return {}
-    inputs = v.get("inputs") or {}
-    mcap, close = v.get("mktcap"), v.get("close")
-    shares = mcap / close if mcap and close else None
-    ni, eq = inputs.get("net_income_ttm"), inputs.get("equity")
-    out = {"per": v.get("per"), "pbr": v.get("pbr"), "psr": v.get("psr"),
-           "eps": ni / shares if ni is not None and shares else None,
-           "bps": eq / shares if eq is not None and shares else None,
-           "dps": inputs.get("dps"), "div_yield": v.get("div_yield"), "market_cap": mcap}
-    # a day with a bar but no statements to value it by is no valuation
-    return {"date": v["date"], **out} if any(out[k] is not None for k in RATIOS) else {}
+def kr_psr(v: Optional[dict]) -> Num:
+    """The PSR of one of the gateway's valuation rows, unless its flags doubt it."""
+    if not v or _PSR_DOUBT & set(v.get("flags") or ()):
+        return None
+    return v.get("psr")
+
+
+def _kr_series(symbol_id: str, days: int) -> list[dict]:
+    out = []
+    for r in stockinfo_source.client().kr_krx_valuation(symbol_id, start=bars.start_for(days)):
+        v = {"date": r["date"], "per": r["per"], "pbr": r["pbr"], "psr": None, "eps": r["eps"],
+             "bps": r["bps"], "dps": r["dps"], "div_yield": r["div_yield"], "market_cap": r["mktcap"]}
+        if any(v[k] is not None for k in RATIOS):
+            out.append(v)
+    return out
 
 
 # ── US: statements × closes ────────────────────────────────────────────────
@@ -91,26 +101,33 @@ def build(rows: Sequence[dict], closes: Sequence[tuple]) -> list[dict]:
             for day, close in closes if close and close > 0]
 
 
-def _us_series(symbol_id: str, days: int) -> list[dict]:
-    rows = financials_store.rows_as_dicts(symbol_id)
+def _us_series(symbol_id: str, days: int, rows: Optional[list[dict]] = None) -> list[dict]:
+    rows = statements.rows(symbol_id) if rows is None else rows
     if not rows:
         return []
     closes = [(r["date"], r["close"]) for r in bars.rows(symbol_id, bars.start_for(days))]
     return build(rows, closes)
 
 
-def latest(symbol_id: str) -> dict:
-    """The newest valuation {date, per, pbr, …}, or {} when there is none."""
+def _series(symbol_id: str, days: int, rows: Optional[list[dict]] = None) -> list[dict]:
     if split_symbol(symbol_id)[0] == "KR":
-        return _kr(symbol_id)
-    series = _us_series(symbol_id, 14)
-    return series[-1] if series else {}
+        return _kr_series(symbol_id, days)
+    return _us_series(symbol_id, days, rows)
 
 
-def history(symbol_id: str) -> Optional[list[dict]]:
-    """The daily series the own-history band ranks against; None when this
-    app has none to give (KR: the gateway computes one day per call, and a
-    series is not served yet)."""
+def history(symbol_id: str, rows: Optional[list[dict]] = None) -> list[dict]:
+    """The daily series the own-history band ranks against, oldest first.
+    `rows` passes the US statements (market/statements.py) a caller already read."""
+    return _series(symbol_id, bars.HISTORY_DAYS, rows)
+
+
+def latest(symbol_id: str, series: Optional[list[dict]] = None) -> dict:
+    """The newest valuation {date, per, pbr, …}, or {} when there is none.
+    `series` passes a history() the caller already read."""
+    rows = series if series is not None else _series(symbol_id, _LATEST_DAYS)
+    if not rows or rows[-1]["date"] < bars.start_for(_LATEST_DAYS):
+        return {}
+    v = dict(rows[-1])
     if split_symbol(symbol_id)[0] == "KR":
-        return None
-    return _us_series(symbol_id, bars.HISTORY_DAYS)
+        v["psr"] = kr_psr(stockinfo_source.client().kr_valuation(symbol_id, v["date"]))
+    return v

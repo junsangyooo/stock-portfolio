@@ -1,14 +1,14 @@
 """SQLite for the symbol book — data/market.db.
 
 The second book. portfolio.db holds one person's accounts, and this holds
-what this app keeps about a *symbol* regardless of who owns it: statements,
-US sector tags, chart readings and theme membership. The account book reads
+what this app keeps about a *symbol* regardless of who owns it: KR
+statements, chart readings and theme membership. The account book reads
 it and does not own it.
 
 Not here, because the stock-information gateway already keeps them
-(market/source/stockinfo_source.py): bars, quotes, the symbol master, ETF facts, KR sectors
-and KR valuation. Tables this app used to fill with copies of those (ohlcv,
-valuation, etf) are no longer created; an existing file keeps them until
+(market/source/stockinfo_source.py): bars, quotes, the symbol master, ETF facts, sectors,
+valuation and US statements. Tables this app used to fill with copies of those
+(ohlcv, valuation, etf, sector) are no longer created; an existing file keeps them until
 they are dropped on purpose.
 
 Why one file and not kr.db + us.db: `symbol_id` is market-agnostic
@@ -30,27 +30,19 @@ SCHEMA = """
 -- One row per reporting period. A re-fetch of the same period overwrites
 -- (restatements). filed_at is the disclosure receipt date — the column the
 -- event-driven refresh keys off, so "is our copy older than the filing?" is
--- answerable without calling DART/EDGAR.
+-- answerable without calling DART.
 CREATE TABLE IF NOT EXISTS financials (
   symbol_id         TEXT NOT NULL,
   period            TEXT NOT NULL,      -- '2024Q3' | '2024FY'
   fs_div            TEXT,               -- CFS | OFS
   report_date       TEXT,
-  source            TEXT,               -- dart | edgar (older rows: dart-multi | yfinance)
+  source            TEXT,               -- dart (older rows: edgar | dart-multi | yfinance)
   filed_at          TEXT,               -- ISO date of the disclosure itself
   revenue REAL, gross_profit REAL, operating_income REAL, net_income REAL,
   eps REAL, total_assets REAL, total_liabilities REAL, total_equity REAL,
   current_assets REAL, current_liabilities REAL,
   operating_cf REAL, investing_cf REAL, financing_cf REAL,
   PRIMARY KEY (symbol_id, period)
-);
-
-CREATE TABLE IF NOT EXISTS sector (
-  symbol_id   TEXT PRIMARY KEY,
-  sector      TEXT,
-  industry    TEXT,
-  source      TEXT,
-  updated_at  TEXT NOT NULL
 );
 
 -- Deterministic chart readings for one symbol on one trading day: every

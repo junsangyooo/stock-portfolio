@@ -1,16 +1,15 @@
 """Filesystem layout for stock-portfolio.
 
   data/portfolio.db                                 — SQLite (ledger: accounts, holdings, trades, cash, snapshots + chat_sessions)
-  data/market.db                                    — SQLite (financials, US sector, chart_facts, symbol_themes)
+  data/market.db                                    — SQLite (KR financials, chart_facts, symbol_themes)
   data/news.db                                      — SQLite (signals, signal_themes, theme_daily/weekly/monthly)
   data/market/quote/last.json                       — last-known quote snapshot
   data/market/kr_factors/{YYYY-MM-DD}.parquet       — whole-market KR factor table (nightly)
-  data/universe/us.json                             — the last US listing built here (news names only)
-  data/universe/edgar_ciks.json                     — SEC ticker → CIK map (weekly)
   data/analysis/{MARKET}_{CODE}/{YYYYMMDD}.json          — comprehensive analysis results
 
-Bars, quotes, the KR symbol master, ETF facts, KR sectors and KR valuation are
-not here: they are read from the stock-information gateway (market/source/stockinfo_source.py).
+Bars, intraday bars, quotes, the symbol master, ETF facts, sectors, valuation
+and US statements are not here: they are read from the stock-information
+gateway (market/source/stockinfo_source.py).
 """
 from __future__ import annotations
 
@@ -22,7 +21,7 @@ DATA = ROOT / "data"
 DB_PATH = DATA / "portfolio.db"
 
 # The symbol book: what this app keeps about a symbol regardless of who owns
-# it — statements, US sector tags, chart readings and theme membership. The
+# it — KR statements, chart readings and theme membership. The
 # account book reads it and does not own it. See src/market/store/db.py.
 MARKET_DB_PATH = DATA / "market.db"
 
@@ -30,8 +29,6 @@ MARKET_DB_PATH = DATA / "market.db"
 # daily/weekly/monthly summaries built on top of them. The only book that is
 # not about what we own. See src/research/news/db.py.
 NEWS_DB_PATH = DATA / "news.db"
-
-UNIVERSE_DIR = DATA / "universe"
 
 MARKET_DIR = DATA / "market"
 QUOTE_DIR = MARKET_DIR / "quote"   # last.json only — the rest is market.db
@@ -48,7 +45,7 @@ BACKUP_DIR = DATA / "backup"
 
 
 def ensure_dirs() -> None:
-    for d in (DATA, UNIVERSE_DIR, MARKET_DIR, QUOTE_DIR,
+    for d in (DATA, MARKET_DIR, QUOTE_DIR,
               ANALYSIS_DIR, LOGS_DIR, BACKUP_DIR):
         d.mkdir(parents=True, exist_ok=True)
 

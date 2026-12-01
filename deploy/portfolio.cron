@@ -18,15 +18,16 @@
 # news cycle ×2 (06:00 / 17:00 KST): collect → enrich → daily (→ Sunday roll-ups)
 0 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/news.log && .venv/bin/python -m src.research.news.cycle_job >> data/logs/news.log 2>&1
 0 8 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/news.log && .venv/bin/python -m src.research.news.cycle_job >> data/logs/news.log 2>&1
-# statements for held symbols (06:10 KST): DART only when the gateway lists a new report, EDGAR, US sector tags
+# KR statements for held symbols (06:10 KST): DART only when the gateway lists a new report
 10 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/fundamental.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job fundamental >> data/logs/fundamental.log 2>&1
 # closing snapshots, once the gateway has the close on file: US (07:00 KST) and KR (19:00 KST; the exchange's
 # same-day rows land at 18:30, and a late or empty answer is asked again an hour later — 20:00 writes the day again)
 0 22 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
 0 10 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
 0 11 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/snapshot.log && .venv/bin/python -m src.portfolio.snapshot_job >> data/logs/snapshot.log 2>&1
-# whole-market KR factor table from the gateway (19:10 KST, ~3 min) — the chat screen and peer percentiles
-10 10 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/screener.log && .venv/bin/python -m src.market.screener >> data/logs/screener.log 2>&1
+# whole-market KR factor table from the gateway (19:10 KST, seconds) — the chat screen and peer percentiles;
+# 20:10 builds it again: the exchange's valuation lands after 18:30, and the gateway asks hourly when it is late
+10 10,11 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/screener.log && .venv/bin/python -m src.market.screener >> data/logs/screener.log 2>&1
 
 # ── analysis ───────────────────────────────────────────────────────────────────
 # held symbols that changed, KST Mon–Fri 19:30 — after the KR close is on file, the factor table

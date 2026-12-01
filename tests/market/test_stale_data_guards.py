@@ -11,7 +11,6 @@ layer only ever asked "is there data" and never "how old is it".
 
 Each test below fails if one of those comes back.
 """
-import json
 import time
 from datetime import datetime, timedelta
 

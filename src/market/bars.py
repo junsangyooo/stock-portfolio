@@ -15,6 +15,7 @@ which put the first session of every month into the month before.)
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Iterable, Optional
 
@@ -23,6 +24,8 @@ import pandas as pd
 from ..core import kst
 from ..core.paths import split_symbol
 from .source import stockinfo_source
+
+log = logging.getLogger(__name__)
 
 COLS = ["ts", "open", "high", "low", "close", "volume"]
 # The look-back window of readers that want history (chart facts, the US
@@ -49,11 +52,20 @@ def rows(symbol_id: str, start: Optional[str] = None, *,
 
 
 def track(symbol_id: str) -> None:
-    """Register a US symbol with the gateway, fetching its history if it has
-    none (waits up to the gateway's 15 s). For a symbol just held or asked
-    about by name; KR symbols are always there."""
-    if split_symbol(symbol_id)[0] == "US":
-        stockinfo_source.client().us_daily(symbol_id, start_for(14))
+    """Register a US symbol with the gateway, and fetch its history now if it
+    has none yet (waits up to the gateway's 15 s). The gateway keeps every
+    listed symbol, but a registered one is refreshed first each morning (the
+    07:00 snapshot reads it) and kept up through a fallback source when the
+    broker is blocked. For a symbol just held or asked about by name; KR
+    symbols are always there."""
+    if split_symbol(symbol_id)[0] != "US":
+        return
+    si = stockinfo_source.client()
+    try:
+        si.watch([symbol_id])
+    except Exception as e:  # noqa: BLE001 — the bars below still answer; the next track retries
+        log.warning("bars: registering %s with the gateway failed: %s", symbol_id, e)
+    si.us_daily(symbol_id, start_for(14))
 
 
 def ts_of(day: str) -> int:

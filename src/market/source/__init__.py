@@ -1,2 +1,2 @@
-"""The outside sources this app still calls itself — DART, EDGAR, yahoo.
-Everything else comes from the gateway (market/source/stockinfo_source.py)."""
+"""The gateway's client (stockinfo_source.py), and the one outside source
+this app still calls itself — DART, for full KR statements."""

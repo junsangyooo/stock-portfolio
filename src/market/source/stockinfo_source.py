@@ -5,16 +5,15 @@ Every app on the server gets stock data from one gateway (stock-information,
 DART, the broker, SEC, FX — with their accounts, keys and rate limits, and
 keeps what it collects in its own files. An app reads those files read-only
 through the gateway's client, and asks the gateway's address only for what is
-not stored yet (live quotes, a US symbol seen for the first time, the US
-conditional screen).
+not stored (live quotes, minute bars, a US symbol seen for the first time,
+the US conditional screen).
 
 This module is the only place that imports the client, so the rest of the
 app never learns where it lives. Nothing here calls an outside source.
 
-Not served by the gateway yet, and still fetched by this app (each named in
-its own module): full KR statements (net income, cash flow, current items —
-`source/dart_source.py`), US statements (`source/edgar_source.py`), intraday
-bars and US sector tags (`source/yahoo.py`).
+Not served by the gateway yet, and still fetched by this app: full KR
+statements (net income, cash flow, current items — `source/dart_source.py`),
+with a DART key that is the user's own.
 """
 from __future__ import annotations
 

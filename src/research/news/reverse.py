@@ -16,7 +16,11 @@ Two sources, because neither alone is enough:
 
 Matching is literal substring against the universe's display names, longest
 name first, with matched spans masked so "한화" inside "한화에어로스페이스"
-does not count twice. No LLM, no new dependency.
+does not count twice. A US company's name ignores case — the names are SEC's
+('MICROSOFT CORP' for an article's "Microsoft") — but must start with a
+capital where it stands, as a name does ("target composite" is not Target);
+a ticker must be written as one ("AVGO"; "cost" is not COST). No LLM, no new
+dependency.
 
 Deliberate floor: Hangul names shorter than 3 chars and English names shorter
 than 4 are skipped — two-letter names collide with ordinary prose far more
@@ -26,6 +30,7 @@ often than they identify the company. The cost is that a handful of small caps
 from __future__ import annotations
 
 import re
+import string
 from typing import Iterable, Optional
 
 from .read import important_titles, read_items, titles_naming
@@ -39,6 +44,9 @@ _STOPNAMES = {
     "한국전자", "대한제강", "코리아", "에스와이", "이에스", "디에스", "아이티",
     "네이처", "에이치", "케이씨", "제이씨", "에이스", "우리기술",
 }
+
+# ASCII only, so a folded corpus keeps every position of the original
+_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -83,15 +91,20 @@ def _strip_html(s: str) -> str:
 # "Inc." both fall off "Alphabet Inc. Class A".
 _EN_SUFFIXES = {"inc", "inc.", "incorporated", "corp", "corp.", "corporation",
                 "co", "co.", "company", "ltd", "ltd.", "limited", "plc",
-                "sa", "s.a.", "nv", "n.v.", "ag", "se",
+                "sa", "s.a.", "nv", "n.v.", "ag", "se", "aktiengesellschaft",
                 "a", "b", "c", "class"}
 
 
 def _strip_en_suffix(name: str) -> str:
+    """SEC adds the state after a slash: 'NORTHROP GRUMMAN CORP /DE/',
+    'Core Scientific, Inc./tx' — that tail goes with the suffix."""
     words = name.split()
-    while len(words) > 1 and words[-1].lower().rstrip(",") in _EN_SUFFIXES:
+    while len(words) > 1:
+        tail = words[-1].split("/")[0].lower().rstrip(",")
+        if tail and tail not in _EN_SUFFIXES:
+            break
         words.pop()
-    return " ".join(words)
+    return " ".join(words).rstrip(",")      # "Tesla, Inc." → "Tesla"
 
 
 def _name_entries() -> list[tuple[str, str]]:
@@ -103,6 +116,8 @@ def _name_entries() -> list[tuple[str, str]]:
       - the suffix-stripped English name ("Broadcom" for "Broadcom Inc")
       - the ticker itself, 4+ chars — prose that says "AVGO" means the stock,
         and the latin boundary check already rejects DGIST-style supersets.
+    US names are entered folded to lower case, which is what tells
+    _count_masked to match them ignoring case; tickers stay upper case.
     """
     from ...universe import search as uni_search
     entries: list[tuple[str, str]] = []
@@ -121,9 +136,11 @@ def _name_entries() -> list[tuple[str, str]]:
             name = (name or "").strip()
             if not name:
                 continue
-            add(name, sid)
+            fold = sid.startswith("US:")
+            add(name.translate(_FOLD) if fold else name, sid)
             if not _is_hangul(name[0]):
-                add(_strip_en_suffix(name), sid)
+                stripped = _strip_en_suffix(name)
+                add(stripped.translate(_FOLD) if fold else stripped, sid)
         if sid.startswith("US:"):
             ticker = sid.split(":", 1)[1]
             if ticker.isalpha() and ticker.isupper():
@@ -132,23 +149,33 @@ def _name_entries() -> list[tuple[str, str]]:
     return entries
 
 
+def _capitalised(span: str) -> bool:
+    """Its first letter is a capital: 'Microsoft', 'NVIDIA', '3M' — not 'target'."""
+    return next((ch.isupper() for ch in span if ch.isalpha()), False)
+
+
 def _count_masked(corpus: str, entries: Iterable[tuple[str, str]]) -> dict[str, int]:
     """Literal counts over one corpus, longest name first, matched spans masked.
 
     Masking is what stops '한화' from scoring on every '한화에어로스페이스'.
     """
     taken = bytearray(len(corpus))
+    folded = corpus.translate(_FOLD)
     hits: dict[str, int] = {}
     for name, sid in entries:
         n = len(name)
         hangul_name = _is_hangul(name[0])
+        folded_name = name.islower()                    # a US name, not a ticker
+        text = folded if folded_name else corpus
         start, found = 0, 0
         while True:
-            i = corpus.find(name, start)
+            i = text.find(name, start)
             if i < 0:
                 break
             start = i + n
             if any(taken[i:i + n]):
+                continue
+            if folded_name and not _capitalised(corpus[i:i + n]):
                 continue
             if not _boundary_ok(corpus, i, n, hangul_name):
                 continue
@@ -241,8 +268,10 @@ def symbols_for_theme(theme_id: str, days: int = 7, limit: int = 30,
     for sid, cnt in sorted(counts.items(), key=lambda kv: -kv[1])[:limit]:
         info = uni_search.get(sid) or {}
         name = info.get("name_kr") or info.get("name_en") or sid
+        # a US name was matched ignoring case (its SEC or broker spelling)
+        needle = _strip_en_suffix(name).translate(_FOLD) if sid.startswith("US:") else name
         urls = [it.get("url") for it, text in zip(items, texts)
-                if name in text][:3]
+                if needle in (text.translate(_FOLD) if sid.startswith("US:") else text)][:3]
         mentioned.append({
             "symbol_id": sid,
             "name": name,
