@@ -1,8 +1,7 @@
 # Oracle venv pip freeze (2026-09-06) — source of truth for deployment.
 # 2026-12-01: pykrx, finance-datareader, OpenDartReader and the packages only they
-# needed are gone — the stock-information gateway serves that data now. The server
-# venv keeps them installed until the old market tables are retired, so a rollback
-# to an earlier commit still runs.
+# needed are gone — the stock-information gateway serves that data now (uninstalled
+# from the server venv the same day, with the old market tables).
 annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.13.0

@@ -4,8 +4,7 @@ percentiles both read it.
 Built once a day from the gateway, after it has the day's rows (cron, 19:10
 KST): every listed stock's valuation as the gateway computes it, with its
 market, sector and trading value. One parquet per trading day under
-data/market/kr_factors/ (the pykrx tables of before sit in screener/KR/ with
-other columns, and are not read). Building it is ~3 minutes of reads (the gateway
+data/market/kr_factors/. Building it is ~3 minutes of reads (the gateway
 computes valuation one symbol at a time), so a reader never builds — it takes
 the newest table.
 
