@@ -33,7 +33,7 @@ Interim-report column semantics (verified against 2025-2026 filings of
       same-year cumulatives, so CF lines up with the 3-month IS figures.
   - BS: point-in-time, no conversion.
 
-API key: env DART_API_KEY (or DART_PERSONAL_API_KEY); falls back to parsing
+API key: env DART_API_KEY; falls back to parsing
 ~/.claude/secrets/.env for local CLI runs (cron sources it on Oracle).
 """
 from __future__ import annotations
@@ -96,7 +96,7 @@ class DartError(RuntimeError):
 
 
 def _api_key() -> Optional[str]:
-    return secrets.get("DART_API_KEY") or secrets.get("DART_PERSONAL_API_KEY")
+    return secrets.get("DART_API_KEY")
 
 
 def _parse_amount(raw) -> Optional[float]:
