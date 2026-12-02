@@ -9,16 +9,20 @@ late-open days (새해 첫 거래일 10:00, 수능 10:00–16:30); US from the N
 rules, with its 13:00 early closes.
 
 A day the calendar does not have counts as a session on a weekday, at the
-regular hours — the gateway keeps KR days from 2026-12-02 on.
+regular hours, and so does every day when the calendar cannot be read: the
+evening snapshot and the session label must not fail on it.
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
 from ..core import kst
 from .source import stockinfo_source
+
+log = logging.getLogger(__name__)
 
 _TZ = {"KR": kst.KST, "US": ZoneInfo("America/New_York")}
 _HOURS = {"KR": (time(9, 0), time(15, 30)), "US": (time(9, 30), time(16, 0))}
@@ -38,8 +42,13 @@ def state(market: str, now: Optional[datetime] = None) -> dict:
     '2거래일 전' over 한글날 right."""
     now = (now or kst.now()).astimezone(_TZ[market])
     today = now.date()
-    days = {date.fromisoformat(r["date"]): r for r in stockinfo_source.client().market_calendar(
-        market, (today - timedelta(days=_BACK_DAYS)).isoformat(), today.isoformat())}
+    try:
+        rows = stockinfo_source.client().market_calendar(
+            market, (today - timedelta(days=_BACK_DAYS)).isoformat(), today.isoformat())
+    except Exception as e:  # noqa: BLE001 — a broken gateway file must not stop the snapshot
+        log.warning("gateway market calendar failed: %s", e)
+        rows = []
+    days = {date.fromisoformat(r["date"]): r for r in rows}
 
     def is_session(day: date) -> bool:
         row = days.get(day)

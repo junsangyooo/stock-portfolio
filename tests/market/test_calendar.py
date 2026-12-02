@@ -1,4 +1,5 @@
 """Exchange sessions from the gateway's calendar — a weekday holiday is not '장중'."""
+import sqlite3
 from datetime import datetime
 
 from src.core.kst import KST
@@ -44,3 +45,11 @@ def test_a_day_the_calendar_lacks_is_a_weekday_session_at_the_regular_hours(gate
     s = calendar.state("KR", datetime(2026, 10, 9, 10, 0, tzinfo=KST))     # 한글날, but no row
     assert s["phase"] == "open" and (s["open"], s["close"]) == ("09:00", "15:30")
     assert calendar.state("KR", datetime(2026, 10, 11, 10, 0, tzinfo=KST))["phase"] == "closed"   # Sunday
+
+
+def test_an_unreadable_calendar_falls_back_instead_of_failing(gateway, monkeypatch):
+    def broken(*a, **k):
+        raise sqlite3.DatabaseError("file is not a database")
+    monkeypatch.setattr(gateway, "market_calendar", broken)
+    s = calendar.state("KR", datetime(2026, 10, 14, 15, 40, tzinfo=KST))
+    assert s["phase"] == "post" and s["last_session"] == "2026-10-14" and s["holidays"] == []
