@@ -71,12 +71,13 @@ app. `market.db` and `news.db` are shared facts any layer can read. All three ar
 mode, backed up nightly with `VACUUM INTO` and an integrity check before the copy replaces the
 previous one.
 
-**One gateway for market data.** Bars, intraday bars, quotes, the symbol master, ETF facts,
-sectors, valuation and US statements come from stock-information, a separate service on the same
-host that owns every exchange, broker, SEC and FX connection with its keys and rate limits. The
-app reads its files read-only through its client (`src/market/source/stockinfo_source.py` is the
-only module that imports it) and asks its local address only for live quotes, minute bars and US
-symbols it has not seen yet; nothing is copied into this app's databases. The one source the app
+**One gateway for market data.** Bars, intraday bars, quotes, the trading calendar, the symbol
+master, ETF facts, sectors, valuation and US statements come from stock-information, a separate
+service on the same host that owns every exchange, broker, SEC and FX connection with its keys and
+rate limits. The app reads its files read-only through its client
+(`src/market/source/stockinfo_source.py` is the only module that imports it), the last price it
+received included, and asks its local address only for live quotes, minute bars and US symbols it
+has not seen yet; nothing is copied into this app's databases. The one source the app
 still calls itself is OpenDART, for the full KR statements of the symbols it holds, and only when
 the gateway's disclosure list shows a new periodic report.
 
@@ -127,6 +128,7 @@ Design choices that shape the AI layer:
 |---|---|
 | KR daily bars (adjusted), symbol master, ETF NAV, net assets and class, sectors, valuation | The gateway (KRX official API and web data, DART disclosures) |
 | Live quotes, intraday bars, US daily bars, US symbol master and industry, US conditional screener | The gateway (Korea Investment & Securities Open API) |
+| Trading calendar (holidays, late opens, early closes) | The gateway (the broker's KR holiday query, NYSE rules) |
 | US financial statements (XBRL facts) | The gateway (SEC EDGAR `companyfacts`) |
 | KR financial statements (full) | OpenDART API |
 | News and research | A curated set of feeds across 23 themes |

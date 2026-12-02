@@ -8,15 +8,6 @@ from ...core import kst
 from .db import connect
 
 
-def has_for(date: str, account_id: str) -> bool:
-    with connect() as c:
-        row = c.execute(
-            "SELECT 1 FROM snapshots WHERE date = ? AND account_id = ? LIMIT 1",
-            (date, account_id),
-        ).fetchone()
-        return row is not None
-
-
 _INSERT = """
     INSERT INTO snapshots
       (date, account_id, currency, eval, cost, pnl, cash, total_assets)

@@ -11,9 +11,10 @@ the US conditional screen).
 This module is the only place that imports the client, so the rest of the
 app never learns where it lives. Nothing here calls an outside source.
 
-Not served by the gateway yet, and still fetched by this app: full KR
-statements (net income, cash flow, current items — `source/dart_source.py`),
-with a DART key that is the user's own.
+Not served by the gateway in full yet, and still fetched by this app: KR
+statements (the detailed accounts — cash flow, current items — are still
+filling there; `source/dart_source.py`), with a DART key that is the user's
+own.
 """
 from __future__ import annotations
 

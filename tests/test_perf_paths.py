@@ -2,8 +2,8 @@
 
   - analyze.summary() parses a stored result once per (path, mtime)
   - the page shell (html + theme + fragments) is read once per mtime
-  - one flush and one gateway call for a batch of quotes; one bars read per
-    holding for an account's sparklines, none while recording a snapshot
+  - one gateway call for a batch of quotes; one bars read per holding for an
+    account's sparklines, none while recording a snapshot
 """
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ import src.core.paths as paths
 from src.api import market as market_api
 from src.dashboard_web import server
 from src.market import bars
-from src.market.store import quote_store
-from src.market.store.quote_store import Quote
 from src.portfolio import service
 from src.research import analyze
 from src.research.analyze import read as aread
@@ -108,34 +106,13 @@ def test_read_follows_the_mtime(tmp_path):
 
 # ── quotes ──────────────────────────────────────────────────────────────────
 
-@pytest.fixture
-def quote_flushes(tmp_path, monkeypatch):
-    monkeypatch.setattr(quote_store, "_FILE", tmp_path / "last.json")
-    monkeypatch.setattr(quote_store, "_cache", {})
-    monkeypatch.setattr(quote_store, "_loaded", True)
-    flushes = []
-    real = quote_store._flush_locked
-    monkeypatch.setattr(quote_store, "_flush_locked",
-                        lambda: flushes.append(1) or real())
-    return flushes
-
-
-def test_set_many_flushes_once(quote_flushes):
-    quote_store.set_many([Quote(f"KR:{i}", 1.0, 1.0, 0) for i in range(3)])
-    assert len(quote_flushes) == 1
-    assert quote_store.get("KR:2") is not None
-    quote_store.set_many([])
-    assert len(quote_flushes) == 1
-
-
-def test_quotes_route_stores_a_batch_with_one_flush(quote_flushes, gateway):
+def test_quotes_route_asks_the_gateway_once_for_a_batch(gateway):
     gateway.quote_rows = {s: {"price": 10.0, "prev_close": 9.0, "ts": 1_900_000_000}
                           for s in ("KR:1", "KR:2", "US:A")}
     app = FastAPI()
     app.include_router(market_api.router)
     body = TestClient(app).get(
         "/api/market/quotes?symbols=KR:1,KR:2,US:A").json()["quotes"]
-    assert len(quote_flushes) == 1
     assert [c[0] for c in gateway.calls] == ["quotes"]       # one call for the batch
     assert all(not v["stale"] for v in body.values()) and len(body) == 3
 
@@ -162,7 +139,7 @@ def _account(monkeypatch, sids):
     monkeypatch.setattr(service.snapshot_store, "write_if_absent",
                         lambda *a, **k: None)
     monkeypatch.setattr(service.uni_search, "get", lambda sid: {})
-    monkeypatch.setattr(service.quote_store, "get", lambda sid, **kw: None)
+    monkeypatch.setattr(service.quotes, "last", lambda ids, max_age_s: {})
 
 
 def test_aggregate_draws_sparklines_from_one_batch(monkeypatch):

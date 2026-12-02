@@ -1,49 +1,46 @@
-"""Exchange sessions — a weekday holiday is not '장중'."""
-from datetime import date, datetime
+"""Exchange sessions from the gateway's calendar — a weekday holiday is not '장중'."""
+from datetime import datetime
 
 from src.core.kst import KST
 from src.market import calendar
+from tests.fake_gateway import cal_day
 
 
-def test_weekday_holidays_are_closed_all_day():
-    hangul = datetime(2026, 10, 9, 10, 0, tzinfo=KST)               # 한글날, a Friday
-    s = calendar.state("KR", hangul)
+def test_weekday_holidays_are_closed_all_day(gateway):
+    gateway.calendar_rows["KR"] = [cal_day("2026-10-08", "09:00", "15:30"), cal_day("2026-10-09")]   # 한글날
+    s = calendar.state("KR", datetime(2026, 10, 9, 10, 0, tzinfo=KST))
     assert s["phase"] == "closed" and s["last_session"] == "2026-10-08"
-    thanksgiving = datetime(2026, 11, 27, 0, 0, tzinfo=KST)         # 26th 10:00 New York
-    assert calendar.state("US", thanksgiving)["phase"] == "closed"
+    assert (s["open"], s["close"]) == (None, None) and s["holidays"] == ["2026-10-09"]
+    gateway.calendar_rows["US"] = [cal_day("2026-11-26", market="US")]                            # Thanksgiving
+    assert calendar.state("US", datetime(2026, 11, 27, 0, 0, tzinfo=KST))["phase"] == "closed"
 
 
-def test_phases_and_the_session_a_label_names():
-    assert calendar.state("KR", datetime(2026, 10, 14, 8, 10, tzinfo=KST))["phase"] == "pre"
+def test_phases_and_the_session_a_label_names(gateway):
     s = calendar.state("KR", datetime(2026, 10, 14, 8, 10, tzinfo=KST))
-    assert s["last_session"] == "2026-10-13"                         # before the open: yesterday
+    assert s["phase"] == "pre" and s["last_session"] == "2026-10-13"   # before the open: yesterday
     assert calendar.state("KR", datetime(2026, 10, 14, 15, 40, tzinfo=KST))["last_session"] == "2026-10-14"
     us = calendar.state("US", datetime(2026, 10, 14, 23, 0, tzinfo=KST))   # 10:00 New York
     assert us["phase"] == "open" and us["last_session"] == "2026-10-14"
-    assert calendar.last_session("KR", date(2026, 10, 5)) == date(2026, 10, 2)   # 개천절 substitute
 
 
-def test_the_list_covers_this_year():
-    """Add next year's holidays before it starts (KRX and NYSE publish them)."""
-    assert calendar.covered(datetime.now(KST).year)
+def test_the_last_session_steps_back_over_a_long_holiday(gateway):
+    gateway.calendar_rows["KR"] = [cal_day(d) for d in ("2026-09-24", "2026-09-25")]   # 추석
+    s = calendar.state("KR", datetime(2026, 9, 28, 8, 0, tzinfo=KST))                  # Monday before the open
+    assert s["last_session"] == "2026-09-23" and s["holidays"] == ["2026-09-24", "2026-09-25"]
 
 
-def test_late_open_and_early_close_move_the_phase():
-    exam = datetime(2026, 11, 19, 9, 30, tzinfo=KST)                # 수능: KRX opens 10:00
-    s = calendar.state("KR", exam)
+def test_late_open_and_early_close_move_the_phase(gateway):
+    gateway.calendar_rows["KR"] = [cal_day("2026-11-19", "10:00", "16:30")]   # 수능
+    s = calendar.state("KR", datetime(2026, 11, 19, 9, 30, tzinfo=KST))
     assert s["phase"] == "pre" and (s["open"], s["close"]) == ("10:00", "16:30")
     assert s["last_session"] == "2026-11-18"
     assert calendar.state("KR", datetime(2026, 11, 19, 16, 0, tzinfo=KST))["phase"] == "open"
-    assert calendar.state("KR", datetime(2026, 1, 2, 9, 30, tzinfo=KST))["phase"] == "pre"   # 새해 첫 거래일
-    after_thanksgiving = datetime(2026, 11, 28, 3, 30, tzinfo=KST)  # 27th 13:30 New York
-    s = calendar.state("US", after_thanksgiving)
+    gateway.calendar_rows["US"] = [cal_day("2026-11-27", "09:30", "13:00", market="US")]
+    s = calendar.state("US", datetime(2026, 11, 28, 3, 30, tzinfo=KST))     # 27th 13:30 New York
     assert s["phase"] == "post" and s["close"] == "13:00"
-    assert calendar.state("KR", datetime(2026, 10, 9, 10, 0, tzinfo=KST))["open"] is None
 
 
-def test_constitution_day_and_the_neighbour_years_are_listed():
-    assert not calendar.is_session("KR", date(2026, 7, 17))         # 제헌절, a holiday again from 2026
-    assert not calendar.is_session("KR", date(2027, 7, 19))
-    assert not calendar.is_session("US", date(2025, 1, 9))          # National Day of Mourning
-    assert calendar.covered(2025) and calendar.covered(2027)
-
+def test_a_day_the_calendar_lacks_is_a_weekday_session_at_the_regular_hours(gateway):
+    s = calendar.state("KR", datetime(2026, 10, 9, 10, 0, tzinfo=KST))     # 한글날, but no row
+    assert s["phase"] == "open" and (s["open"], s["close"]) == ("09:00", "15:30")
+    assert calendar.state("KR", datetime(2026, 10, 11, 10, 0, tzinfo=KST))["phase"] == "closed"   # Sunday

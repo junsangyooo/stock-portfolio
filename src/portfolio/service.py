@@ -1,6 +1,6 @@
 """Account aggregate service.
 
-Combines holdings + live quotes (market store) + cash balances + universe
+Combines holdings + the gateway's last quotes + cash balances + universe
 meta into the rendered portfolio shape consumed by the dashboard frontend,
 writes the day's asset snapshot, and runs the follow-up work a newly held
 symbol needs (the gateway's tracking, its themes).
@@ -19,8 +19,6 @@ from typing import Optional
 from ..core import kst
 from ..core.paths import split_symbol
 from ..market import bars, quotes
-from ..market.store import quote_store
-from ..market.store.quote_store import Quote
 from ..research.news.mapping import ensure_theme_mapping
 from ..universe import search as uni_search
 from .store import account_store, balance_store, holding_store, snapshot_store
@@ -44,8 +42,8 @@ def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True,
               prices: Optional[dict] = None) -> dict:
     """Build the rich portfolio shape for one account. With `snapshot`, a
     currency that has no row for today yet gets one (write_if_absent).
-    `prices` ({symbol_id: Quote}) replaces the quote cache — the closing
-    prices a scheduled snapshot values the book at."""
+    `prices` ({symbol_id: Quote}) replaces the gateway's last quotes — the
+    closing prices a scheduled snapshot values the book at."""
     acc = account_store.get(account_id)
     if acc is None:
         return {"account_id": account_id, "exists": False,
@@ -63,12 +61,13 @@ def aggregate(account_id: str, *, spark_n: int = 30, snapshot: bool = True,
         except Exception as e:  # noqa: BLE001 — a page without sparklines still renders
             log.warning("sparklines failed: %s", e)
 
+    if prices is None:
+        prices = quotes.last([h["symbol_id"] for h in rows], max_age_s=quotes.STALE_S)
     for h in rows:
         sid = h["symbol_id"]
         meta = uni_search.get(sid) or {}
         ccy = uni_search.currency_of(sid, meta)
-        q = (prices.get(sid) if prices is not None
-             else quote_store.get(sid, max_age_s=quote_store.STALE_S))
+        q = prices.get(sid)
         price = q.price if q else None
         prev = q.prev_close if q else None
         qty = h.get("qty")
@@ -168,7 +167,7 @@ def closing_prices(symbol_ids) -> tuple[dict, dict]:
             continue
         close = float(got[-1]["close"])
         prev = float(got[-2]["close"]) if len(got) > 1 else close
-        prices[sid] = Quote(symbol_id=sid, price=close, prev_close=prev, ts=bars.ts_of(want))
+        prices[sid] = quotes.Quote(symbol_id=sid, price=close, prev_close=prev, ts=bars.ts_of(want))
     return prices, missing
 
 

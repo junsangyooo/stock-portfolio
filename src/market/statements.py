@@ -3,7 +3,9 @@ fundamental page, the analysis and US valuation read.
 
 KR  DART full statements this app collects for the symbols it is given
     (pipeline/fundamental_backfill.py → store/financials_store.py): the
-    gateway's disclosure collector carries five accounts only.
+    gateway's disclosure collector has the six main accounts (net income
+    among them) and is still filling the detailed ones (cash flow, current
+    items).
 US  the gateway's EDGAR facts, read when asked (no copy here): the
     three-month value of each quarter (the gateway derives Q4 and the
     cash-flow quarters from the cumulative ones), the annual report's own

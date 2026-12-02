@@ -6,9 +6,10 @@ screen, every evening after 18:30, kept from 2023-08 — held symbols only from
 day's close. The exchange has no PSR, so that one is the gateway's own
 (market cap ÷ the last four quarters' revenue known by that day). The gateway
 keeps every value and marks what to doubt (`flags`); a PSR whose revenue lags
-the company's latest report, or that has no recent report, is left out. Measured
-2026-11-30, the gateway's own PBR agreed with the exchange's within 10% for
-half the market only (005930 1.82 vs 3.0), so the exchange's is the one shown.
+the company's latest report, or that has no recent report, is left out. The
+gateway's own PBR is a different definition — the latest quarter's total
+equity, where the exchange takes the owners' share at the last fiscal year
+end (2026-11-30: 005930 1.82 vs 3.0) — and the exchange's is the one shown.
 
 US is computed here from the gateway's EDGAR statements (market/statements.py)
 against its closes: one latest annual EPS (else the latest quarter × 4) and

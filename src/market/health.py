@@ -17,9 +17,8 @@ from typing import Iterable
 
 from ..core import kst
 from ..universe import search as uni_search
-from . import bars, etf, screener, sector, statements, valuation
+from . import bars, etf, quotes, screener, sector, statements, valuation
 from .source import stockinfo_source
-from .store import quote_store
 
 BAR_LATE_DAYS = 4
 QUOTE_LATE_S = BAR_LATE_DAYS * 86400
@@ -50,16 +49,13 @@ def symbols(symbol_ids: Iterable[str]) -> dict:
         got = bars.last(sid, 1, days=120)   # a feed stopped weeks ago is late, not missing
         return _days_since(got[-1]["date"], today) if got else None
 
-    def quote_age(sid):
-        q = quote_store.get(sid)
-        return int(now - q.ts) if q else None
-
+    last = quotes.last(ids, max_age_s=None)
     etfs = {s: etf.facts(s) for s in ids if uni_search.is_etf(s)}
     stocks = [s for s in ids if s not in etfs]   # ETFs have no statements
     filed = statements.filed_at(stocks)
     return {
         "bars": _count([bar_age(s) for s in ids], BAR_LATE_DAYS),
-        "quotes": _count([quote_age(s) for s in ids], QUOTE_LATE_S),
+        "quotes": _count([int(now - q.ts) if q else None for q in last.values()], QUOTE_LATE_S),
         "valuation": _count([_days_since(valuation.latest(s).get("date"), today) for s in stocks],
                             BAR_LATE_DAYS),
         "filings": {"n": len(stocks), "with_filed_at": len(filed),

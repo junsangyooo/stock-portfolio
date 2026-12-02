@@ -4,8 +4,8 @@ Separate paths let a frozen feed look like a live one, and a freeze ran twelve
 days before anyone noticed — every job reported `ok` throughout, because each
 layer only ever asked "is there data" and never "how old is it".
 
-  [1] quote_store.get() with no ceiling handed out prices up to 108 days old
-      to the account valuation
+  [1] a stored quote read with no ceiling handed out prices up to 108 days
+      old to the account valuation
   [2] the chart input checked bar COUNT, never bar DATE, so an analysis
       computed on stale bars went out stamped with today and status ok
 
@@ -14,68 +14,39 @@ Each test below fails if one of those comes back.
 import time
 from datetime import datetime, timedelta
 
-import pytest
-
 from src.core.kst import KST
-from src.market.store import quote_store
-from src.market.store.quote_store import Quote
+from src.market import quotes
 
 
 # ── [1] a quote old enough to be wrong is not a quote ────────────────────
 
-@pytest.fixture
-def _clean_quotes(tmp_path, monkeypatch):
-    monkeypatch.setattr(quote_store, "_FILE", tmp_path / "last.json")
-    monkeypatch.setattr(quote_store, "_cache", {})
-    monkeypatch.setattr(quote_store, "_loaded", True)
+def _saved(gateway, sid, age_s):
+    gateway.saved_quotes[sid] = {"price": 70000.0, "prev_close": 69000.0, "ts": int(time.time()) - age_s}
 
 
-def test_quote_older_than_the_ceiling_reads_as_no_quote(_clean_quotes):
-    old = int(time.time()) - quote_store.STALE_S - 60
-    quote_store.set_many([Quote("KR:005930", 70000.0, 69000.0, old)])
-    assert quote_store.get("KR:005930") is not None, "no ceiling, no filter"
-    assert quote_store.get("KR:005930",
-                           max_age_s=quote_store.STALE_S) is None
+def test_quote_older_than_the_ceiling_reads_as_no_quote(gateway):
+    _saved(gateway, "KR:005930", quotes.STALE_S + 60)
+    assert quotes.last(["KR:005930"], max_age_s=None)["KR:005930"] is not None, "no ceiling, no filter"
+    assert quotes.last(["KR:005930"], max_age_s=quotes.STALE_S)["KR:005930"] is None
 
 
-def test_the_ceiling_clears_a_long_holiday(_clean_quotes):
+def test_the_ceiling_clears_a_long_holiday(gateway):
     """설·추석 can close KRX for five straight sessions. A real price from
     before one must survive, or the account page empties for a week."""
-    five_sessions_ago = int(time.time()) - 6 * 86400
-    quote_store.set_many([Quote("KR:005930", 70000.0, 69000.0,
-                                five_sessions_ago)])
-    assert quote_store.get("KR:005930",
-                           max_age_s=quote_store.STALE_S) is not None
+    _saved(gateway, "KR:005930", 6 * 86400)
+    assert quotes.last(["KR:005930"], max_age_s=quotes.STALE_S)["KR:005930"] is not None
 
 
-@pytest.mark.parametrize("module,attr", [
-    ("src.portfolio.service", None),
-])
-def test_every_valuation_path_passes_a_ceiling(module, attr):
-    """Whoever turns a quote into money or into a judgment must bound its
-    age. The poller may read the cache raw; these may not."""
-    import ast
-    import importlib
-    from pathlib import Path
-
-    src = Path(importlib.import_module(module).__file__).read_text()
-    tree = ast.parse(src)
-    bare = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        f = node.func
-        if not (isinstance(f, ast.Attribute) and f.attr == "get"
-                and isinstance(f.value, ast.Attribute)
-                and f.value.attr == "quote_store"):
-            if not (isinstance(f, ast.Attribute) and f.attr == "get"
-                    and isinstance(f.value, ast.Name)
-                    and f.value.id == "quote_store"):
-                continue
-        if not any(k.arg == "max_age_s" for k in node.keywords):
-            bare.append(node.lineno)
-    assert not bare, (f"{module}: quote_store.get without max_age_s at lines "
-                      f"{bare} — a dead feed's last price would read as live")
+def test_the_account_values_no_price_past_the_ceiling(gateway, monkeypatch):
+    """Whoever turns a quote into money bounds its age."""
+    from src.portfolio import service
+    from src.portfolio.store import account_store, holding_store
+    monkeypatch.setattr(service.uni_search, "get", lambda sid: {"currency": "KRW"})
+    account_store.create("a", "a", "GENERAL")
+    holding_store.upsert("a", "KR:005930", qty=1, avg_cost=1)
+    _saved(gateway, "KR:005930", quotes.STALE_S + 60)
+    out = service.aggregate("a", spark_n=0, snapshot=False)
+    assert out["holdings"][0]["price"] is None and out["totals"]["KRW"]["n_missing"] == 1
 
 
 # ── [2] bar count is not bar date ────────────────────────────────────────

@@ -4,16 +4,15 @@ from __future__ import annotations
 import pytest
 
 from src.market import quotes
-from src.market.store import quote_store
 
 
 def _boom(*a, **k):
     raise ConnectionError("rate limited")
 
 
-def test_a_dead_gateway_names_every_symbol_and_keeps_the_cache(monkeypatch, gateway):
-    """The previous quote stays in the cache; the batch has to say so, or it
-    shows up as a plausible number rather than a missing one."""
+def test_a_dead_gateway_names_every_symbol(monkeypatch, gateway):
+    """The gateway's last price stays on the pages; the batch has to say so,
+    or it shows up as a plausible number rather than a missing one."""
     def down(*a, **k):
         raise OSError("connection refused")
     monkeypatch.setattr(gateway, "quotes", down)
@@ -29,14 +28,13 @@ def test_a_stale_gateway_quote_is_not_a_price(gateway):
     failed: dict = {}
     out = quotes.warm(["KR:000001", "KR:000002"], 30, failed=failed)
     assert out["KR:000001"] is None and failed == {"KR:000001": "stale"}
-    assert out["KR:000002"].price == 200 and quote_store.get("KR:000002").prev_close == 190
+    assert (out["KR:000002"].price, out["KR:000002"].prev_close) == (200, 190)
 
 
-def test_fresh_cache_is_not_asked_again(gateway):
-    import time
-    quote_store.set_many([quote_store.Quote("KR:000001", 1.0, 1.0, int(time.time()))])
-    quotes.warm(["KR:000001"], 60)
-    assert not [c for c in gateway.calls if c[0] == "quotes"]
+def test_how_fresh_is_the_gateways_to_keep(gateway):
+    """The app keeps no copy: the age a caller accepts goes to the gateway's cache."""
+    quotes.warm(["KR:000001", "KR:000001"], 60)
+    assert [c for c in gateway.calls if c[0] == "quotes"] == [("quotes", ("KR:000001",), 60)]
 
 
 def test_refresh_names_no_symbol(gateway):

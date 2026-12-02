@@ -6,8 +6,6 @@ from datetime import timedelta
 
 from src.core import kst
 from src.market import health
-from src.market.store import quote_store
-from src.market.store.quote_store import Quote
 from tests.fake_gateway import kr_bar
 
 
@@ -18,7 +16,7 @@ def _day(back: int) -> str:
 def test_bars_and_quotes_counted_late_and_missing(gateway):
     gateway.kr_bars["KR:000001"] = [kr_bar(_day(1), 1)]
     gateway.kr_bars["KR:000002"] = [kr_bar(_day(10), 1)]
-    quote_store.set_many([Quote("KR:000001", 1.0, 1.0, int(time.time()))])
+    gateway.saved_quotes["KR:000001"] = {"price": 1.0, "prev_close": 1.0, "ts": int(time.time())}
     h = health.symbols(["KR:000001", "KR:000002", "KR:000003"])
     assert h["bars"] == {"n": 3, "missing": 1, "late": 1, "oldest": 10}
     assert h["quotes"]["missing"] == 2 and h["quotes"]["n"] == 3

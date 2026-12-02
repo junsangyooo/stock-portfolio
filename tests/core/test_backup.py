@@ -1,5 +1,5 @@
-"""Backups: VACUUM INTO of the account and news books (weekday rotation) and
-of market.db (one slot).
+"""Backups: VACUUM INTO of the account book (weekday rotation) and of the news
+book and market.db (one slot each).
 
 Data paths are redirected the same way conftest does for market/news —
 monkeypatch ``core.paths`` so nothing touches data/.
@@ -50,8 +50,8 @@ def test_backup_all_copies_committed_wal_state(books):
     out = backup.backup_all()
 
     assert set(out) == {"portfolio", "news", "market"}
-    for name, n in (("portfolio", 3), ("news", 7)):
-        dst = books / "backup" / f"{name}.db.mon"
+    for name, n, slot in (("portfolio", 3, "mon"), ("news", 7, "latest"), ("market", 9, "latest")):
+        dst = books / "backup" / f"{name}.db.{slot}"
         assert out[name]["path"] == dst
         assert out[name]["bytes"] == dst.stat().st_size > 0
         assert _rows(dst) == n
@@ -60,18 +60,27 @@ def test_backup_all_copies_committed_wal_state(books):
     assert not list((books / "backup").glob("*.tmp"))
 
 
-def test_rerun_same_weekday_overwrites(books):
+def test_rerun_overwrites_the_slot(books):
     backup.backup_all()
     sqlite3.connect(books / "news.db").execute("DELETE FROM t").connection.commit()
     backup.backup_all()
-    assert _rows(books / "backup" / "news.db.mon") == 0
+    assert _rows(books / "backup" / "news.db.latest") == 0
     assert len(list((books / "backup").iterdir())) == 3
+
+
+def test_a_broken_source_never_replaces_a_good_copy(books):
+    """News keeps one copy, so the check is all that stands between it and a broken file."""
+    backup.backup_all()
+    (books / "news.db").write_bytes(b"not a database" * 64)
+    with pytest.raises(RuntimeError, match="news"):
+        backup.backup_all()
+    assert _rows(books / "backup" / "news.db.latest") == 7
 
 
 def test_only_selects_books(books):
     out = backup.backup_all(only=["news"])
     assert set(out) == {"news"}
-    assert [p.name for p in (books / "backup").iterdir()] == ["news.db.mon"]
+    assert [p.name for p in (books / "backup").iterdir()] == ["news.db.latest"]
 
 
 def test_corrupt_source_raises_but_others_still_backed_up(books):
@@ -80,7 +89,7 @@ def test_corrupt_source_raises_but_others_still_backed_up(books):
         backup.backup_all()
     assert _rows(books / "backup" / "portfolio.db.mon") == 3
     assert _rows(books / "backup" / "market.db.latest") == 9
-    assert not (books / "backup" / "news.db.mon").exists()
+    assert not (books / "backup" / "news.db.latest").exists()
 
 
 def test_empty_file_raises(books):
@@ -101,7 +110,7 @@ def test_only_takes_several_names(books):
     """deploy.sh passes `--only portfolio news` — market is excluded."""
     assert backup.main(["--only", "portfolio", "news"]) == 0
     made = {p.name for p in (books / "backup").iterdir()}
-    assert made == {"portfolio.db.mon", "news.db.mon"}
+    assert made == {"portfolio.db.mon", "news.db.latest"}
 
 
 def test_main_exit_codes(books, monkeypatch):

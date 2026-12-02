@@ -6,8 +6,8 @@ values every account at each held symbol's close on its market's latest
 finished session (service.closing_prices, from the gateway's daily bars) and
 records it (service.record_snapshot), replacing whatever a view or the earlier
 close wrote — so the day's row is the latest close, not the last visit. It
-also refreshes the quote cache once, which doubles as a daily check that the
-gateway's quote path answers.
+also asks the gateway for fresh quotes once, a daily check that its quote path
+answers.
 
 Runs after the gateway has the close on file (deploy/portfolio.cron): 07:00
 KST after the US close (its bars land from about 06:20 KST), and 19:00 and

@@ -3,7 +3,6 @@
   data/portfolio.db                                 — SQLite (ledger: accounts, holdings, trades, cash, snapshots + chat_sessions)
   data/market.db                                    — SQLite (KR financials, chart_facts, symbol_themes)
   data/news.db                                      — SQLite (signals, signal_themes, theme_daily/weekly/monthly)
-  data/market/quote/last.json                       — last-known quote snapshot
   data/market/kr_factors/{YYYY-MM-DD}.parquet       — whole-market KR factor table (nightly)
   data/analysis/{MARKET}_{CODE}/{YYYYMMDD}.json          — comprehensive analysis results
 
@@ -31,7 +30,6 @@ MARKET_DB_PATH = DATA / "market.db"
 NEWS_DB_PATH = DATA / "news.db"
 
 MARKET_DIR = DATA / "market"
-QUOTE_DIR = MARKET_DIR / "quote"   # last.json only — the rest is market.db
 
 ANALYSIS_DIR = DATA / "analysis"
 
@@ -45,8 +43,7 @@ BACKUP_DIR = DATA / "backup"
 
 
 def ensure_dirs() -> None:
-    for d in (DATA, MARKET_DIR, QUOTE_DIR,
-              ANALYSIS_DIR, LOGS_DIR, BACKUP_DIR):
+    for d in (DATA, MARKET_DIR, ANALYSIS_DIR, LOGS_DIR, BACKUP_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 

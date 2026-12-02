@@ -1,10 +1,14 @@
-"""Weekday-rotating SQLite backups — `VACUUM INTO`, WAL-safe.
+"""SQLite backups — `VACUUM INTO`, WAL-safe.
 
-    data/backup/{portfolio,news}.db.{mon..sun}
-    data/backup/market.db.latest            # one slot, overwritten daily
+    data/backup/portfolio.db.{mon..sun}     # the user's own book: a week back
+    data/backup/{news,market}.db.latest     # one slot each, overwritten daily
 
-market.db is regenerable but a 737MB recollection takes a day, so it gets a
-single copy instead of the weekday rotation.
+The account book is small and nothing else holds it, so any day of the last
+week can be restored. News cannot be fetched again either, but at ~155MB a
+copy a week of them took 1.1GB; one copy was the user's choice (2026-12-02) —
+a slot is only ever replaced by a copy that passed the check below, so a
+broken file never overwrites it. market.db holds what this app builds itself
+(KR statements, theme membership, chart readings).
 
 Each copy is written to a .tmp, opened and checked (integrity_check ok, at
 least one table — a 0-byte source "vacuums" into an empty db), then renamed
@@ -45,7 +49,7 @@ def _weekday() -> str:
 
 
 def _slot(name: str) -> str:
-    return "latest" if name == "market" else _weekday()
+    return _weekday() if name == "portfolio" else "latest"
 
 
 def backup_one(src: Path, dest_dir: Path, slot: str) -> dict:

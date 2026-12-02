@@ -35,7 +35,7 @@
 30 10 * * 1-5 cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/analysis.log && set -a && . /home/ubuntu/dotclaude/secrets/.env && set +a && export ANTHROPIC_API_KEY= && .venv/bin/python -m src.portfolio.supply_job analysis --workers 2 >> data/logs/analysis.log 2>&1
 
 # ── housekeeping ───────────────────────────────────────────────────────────────
-# DB backup (06:05 KST): portfolio + news weekday rotation, market.db single copy (src/core/backup.py)
+# DB backup (06:05 KST): portfolio weekday rotation, news + market.db one copy each (src/core/backup.py)
 5 21 * * * cd /home/ubuntu/stock-portfolio && echo "@run $(date -Is)" >> data/logs/backup.log && .venv/bin/python -m src.core.backup >> data/logs/backup.log 2>&1
 # midnight KST: wipe this app's Claude CLI transcripts — batch and chat (chats carry on from saved messages)
 0 15 * * * find /home/ubuntu/.claude/projects/-home-ubuntu-stock-portfolio /home/ubuntu/.claude/projects/-home-ubuntu-stock-portfolio-data-chat-sandbox -mindepth 1 -maxdepth 1 -exec rm -rf {} +

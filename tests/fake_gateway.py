@@ -29,6 +29,8 @@ class FakeGateway:
         self.minute_bars: dict[str, dict] = {}       # symbol → intraday() answer
         self.us_screen_rows: list[dict] = []
         self.quote_rows: dict[str, dict] = {}        # symbol → quotes() entry
+        self.saved_quotes: dict[str, dict] = {}      # symbol → the last quote it received (last_quotes)
+        self.calendar_rows: dict[str, list[dict]] = {}   # 'KR' | 'US' → market_calendar rows
         self.filing_rows: dict[str, list[dict]] = {} # symbol → filings rows
         self.status_doc: dict = {"problems": [], "updated_at": "2026-12-01T00:00:00+09:00"}
         self.up = True
@@ -119,8 +121,20 @@ class FakeGateway:
     # ── live ──
     def quotes(self, symbols, max_age_s=30):
         self.calls.append(("quotes", tuple(symbols), max_age_s))
-        return {s: dict(self.quote_rows.get(s) or {"price": None, "stale": True, "error": "no quote"})
-                for s in symbols}
+        out = {s: dict(self.quote_rows.get(s) or {"price": None, "stale": True, "error": "no quote"})
+               for s in symbols}
+        for s, q in out.items():                     # what it received, it keeps (quote_last)
+            if q.get("price") is not None and not q.get("stale"):
+                self.saved_quotes[s] = dict(q)
+        return out
+
+    def last_quotes(self, symbols):
+        self.calls.append(("last_quotes", tuple(symbols)))
+        return {s: dict(self.saved_quotes.get(s) or {"price": None, "saved": False}) for s in symbols}
+
+    def market_calendar(self, market="KR", start=None, end=None):
+        return [dict(r) for r in self.calendar_rows.get(market, [])
+                if (not start or r["date"] >= start) and (not end or r["date"] <= end)]
 
     def intraday(self, symbol, days=5, interval=5, extended=False):
         self.calls.append(("intraday", symbol, days, interval))
@@ -148,3 +162,10 @@ def krx_row(code: str, date: str, **kw) -> dict:
     return {"code": code, "date": date, "close": None, "eps": None, "per": None, "bps": None, "pbr": None,
             "dps": None, "div_yield": None, "mktcap": None, "src": "krx_web", "fetched_at": f"{date}T18:40:00+09:00",
             **kw}
+
+
+def cal_day(date: str, open_time: str | None = None, close_time: str | None = None, market: str = "KR") -> dict:
+    """One market_calendar row, the client's shape: a session with its hours, or a close when no hours."""
+    return {"date": date, "open": open_time is not None, "open_time": open_time, "close_time": close_time,
+            "note": None, "src": "kis" if market == "KR" else "nyse_rules",
+            "times_src": None if open_time is None else "regular"}

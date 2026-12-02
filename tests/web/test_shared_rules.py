@@ -101,9 +101,8 @@ def test_market_state_from_the_clock_only_as_a_fallback():
         ("closed", "2026-10-11", "2026-10-09"),
         ("open", "2026-10-13", "2026-10-13"),
     ]
-    assert all(o["covered"] is False for o in out)
-    # the same keys the server answers with
-    assert set(out[0]) == {"phase", "today", "today_is_session", "last_session", "covered"}
+    # keys the server answers with too
+    assert set(out[0]) == {"phase", "today", "today_is_session", "last_session"}
 
 
 def test_pnl_label():

@@ -1,5 +1,6 @@
 """KR statements (L2) for one symbol — the part of the fundamentals the
-gateway does not serve yet (its disclosure collector carries five accounts).
+gateway does not serve in full yet (its disclosure collector has the six main
+accounts and is still filling the detailed ones: cash flow, current items).
 
 DART full statements, fetched only when the gateway's disclosure list shows a
 periodic report (사업 · 반기 · 분기보고서, corrections included) received after

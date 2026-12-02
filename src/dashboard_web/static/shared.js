@@ -299,8 +299,9 @@ function prevWeekday(date) {
   return d.toISOString().slice(0, 10);
 }
 // ── where a market stands (GET /api/market/session, src/market/calendar.py) ──
-// The server knows the exchanges' holidays; the pages read its answer
-//   { phase: 'pre'|'open'|'post'|'closed', today, today_is_session, last_session, covered,
+// The server knows the exchanges' holidays (the gateway's calendar); the pages
+// read its answer
+//   { phase: 'pre'|'open'|'post'|'closed', today, today_is_session, last_session,
 //     open, close ('HH:MM' today, market-local; null when closed), holidays }
 // per market and hand it to pnlLabel / quoteState. marketState() is the same
 // shape from the clock alone — only for when that route could not be read: it
@@ -308,12 +309,12 @@ function prevWeekday(date) {
 const SESSION = { KR: [9 * 60, 15 * 60 + 30], US: [9 * 60 + 30, 16 * 60] };
 function marketState(market, now) {
   const p = parts(now || new Date(), TZ[market] || TZ.KR);
-  if (!p) return { phase: 'closed', today: '', today_is_session: false, last_session: '', covered: false };
+  if (!p) return { phase: 'closed', today: '', today_is_session: false, last_session: '' };
   const s = SESSION[market] || SESSION.KR, mins = p.hh * 60 + p.mm;
   const isSession = p.wd !== 0 && p.wd !== 6;
   const phase = !isSession ? 'closed' : mins < s[0] ? 'pre' : mins < s[1] ? 'open' : 'post';
   const last = phase === 'open' || phase === 'post' ? p.date : prevWeekday(p.date);
-  return { phase, today: p.date, today_is_session: isSession, last_session: last, covered: false };
+  return { phase, today: p.date, today_is_session: isSession, last_session: last };
 }
 // the newest session date of a market answer (older callers said `session`)
 function lastSessionOf(m) {

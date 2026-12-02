@@ -44,22 +44,16 @@ def temp_books(tmp_path, monkeypatch):
     # data/.session_secret — on the server, the live ones.
     from src.portfolio import security
     from src.market import screener
-    from src.market.store import quote_store
     from src.portfolio.store import db as pdb
     from src.research.analyze import batch_job
     monkeypatch.setattr(pdb, "DB_PATH", tmp_path / "portfolio.db")
     monkeypatch.setattr(pdb, "_initialized", False)
     # …and every module that imported ensure_dirs by name, which otherwise
     # still creates the real data/ tree.
-    for mod in (pdb, quote_store, batch_job):
+    for mod in (pdb, batch_job):
         monkeypatch.setattr(mod, "ensure_dirs", lambda: None)
     # the KR factor tables are files too
     monkeypatch.setattr(screener, "SCREENER_DIR", tmp_path / "kr_factors")
-    # The quote cache persists to data/market/quote/last.json on every write;
-    # a test's quote landed in the real file and leaked into later runs.
-    monkeypatch.setattr(quote_store, "_FILE", tmp_path / "quote_last.json")
-    monkeypatch.setattr(quote_store, "_cache", {})
-    monkeypatch.setattr(quote_store, "_loaded", False)
     monkeypatch.setattr(security, "_SECRET_FILE", tmp_path / ".session_secret")
     monkeypatch.setattr(security, "_secret_cache", None)
     monkeypatch.setattr(security, "_CREATE_KEY_FILE", tmp_path / ".create_key")
